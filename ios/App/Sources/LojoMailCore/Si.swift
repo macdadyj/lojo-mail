@@ -88,6 +88,10 @@ public struct SiProposal: Codable, Sendable, Hashable, Equatable, Identifiable {
 public struct SiFilterResult: Codable, Sendable, Equatable {
     public var killSwitch: Bool
     public var proposals: [SiProposal]
+    /// The server looked at fewer messages than were offered.
+    public var truncated: Bool? = nil
+    /// How many messages were offered before the cap.
+    public var total: Int? = nil
 }
 
 public struct SiApplyResult: Codable, Sendable, Equatable {
@@ -124,10 +128,12 @@ public struct SiFilterScreen: Sendable, Equatable {
     public var proposals: [SiProposal]
     public var selected: Set<String>
     public var killSwitch: Bool
+    public var truncated: Bool
 
     public init(result: SiFilterResult) {
         proposals = result.proposals
         killSwitch = result.killSwitch
+        truncated = result.truncated == true
         selected = Set(result.proposals.filter { !$0.safeActions.isEmpty }.map(\.messageId))
     }
 
@@ -313,6 +319,44 @@ public struct SiMessageFilter: Sendable, Equatable {
                 saveRule: saveForFuture
             )
         }
+    }
+}
+
+/// Toolbar Filter with SI. Nothing selected still uses the visible mail, and a selection does too.
+/// Either way SI sees at most `limit` of the newest messages.
+public enum SiToolbarFilter {
+    public static let limit = 25
+    public static let lookedAtNote = "SI looked at the newest 25."
+
+    public struct Request: Sendable, Equatable {
+        public var messageIds: [String]
+        public var texts: [String: String]
+        public var truncated: Bool
+        public var note: String?
+    }
+
+    /// Newest messages first. Dates that don't parse sort last. Equal dates keep list order.
+    public static func newest(_ messages: [Message], limit: Int = SiToolbarFilter.limit) -> [Message] {
+        let cap = max(0, limit)
+        let ranked = messages.enumerated().sorted { lhs, rhs in
+            let left = lhs.element.sentDate ?? .distantPast
+            let right = rhs.element.sentDate ?? .distantPast
+            if left != right { return left > right }
+            return lhs.offset < rhs.offset
+        }
+        return ranked.prefix(cap).map(\.element)
+    }
+
+    /// The ids and texts the toolbar sends. `texts` may hold every visible body; only the kept ids go out.
+    public static func request(messages: [Message], texts: [String: String], limit: Int = SiToolbarFilter.limit) -> Request {
+        let kept = newest(messages, limit: limit)
+        var sent: [String: String] = [:]
+        sent.reserveCapacity(kept.count)
+        for message in kept {
+            if let text = texts[message.id] { sent[message.id] = text }
+        }
+        let truncated = messages.count > kept.count
+        return Request(messageIds: kept.map(\.id), texts: sent, truncated: truncated, note: truncated ? lookedAtNote : nil)
     }
 }
 

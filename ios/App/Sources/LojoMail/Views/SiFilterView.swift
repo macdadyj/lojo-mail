@@ -5,6 +5,8 @@ struct SiFilterRequest: Identifiable, Equatable {
     var messageIds: [String]
     var folder: String?
     var texts: [String: String]
+    /// The phone already dropped older visible mail before calling the server.
+    var capped: Bool = false
 
     var id: String { (folder ?? "") + messageIds.joined(separator: ",") }
 }
@@ -53,6 +55,12 @@ struct SiFilterView: View {
                     .listRowSeparator(.hidden)
             }
             Section {
+                if let note = truncationNote(screen) {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("si.filter.truncated")
+                }
                 Text("Trash stays recoverable. A block can be undone from Blocked. Apply all uses the checked rows.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -110,6 +118,11 @@ struct SiFilterView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func truncationNote(_ screen: SiFilterScreen) -> String? {
+        guard request.capped || screen.truncated else { return nil }
+        return SiToolbarFilter.lookedAtNote
     }
 
     private func icon(_ action: SiAction) -> String {

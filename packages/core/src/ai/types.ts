@@ -3,6 +3,8 @@ export interface LlmRequest {
   user: string;
   maxTokens: number;
   temperature?: number;
+  /** Aborts this call. Providers otherwise use their own timeout. */
+  timeoutMs?: number;
 }
 
 export interface LlmCompletion {
