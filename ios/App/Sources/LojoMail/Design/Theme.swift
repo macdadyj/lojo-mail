@@ -5,11 +5,12 @@ import UIKit
 enum Theme {
     /// Teal, a shade lighter in dark mode so body-size text keeps 4.5:1 on grouped cards (#1C1C1E) and a shade
     /// darker in light mode for the same on white.
-    static let accent = Color(UIColor { traits in
+    static let accentUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.28, green: 0.76, blue: 0.78, alpha: 1)
             : UIColor(red: 0.02, green: 0.42, blue: 0.46, alpha: 1)
-    })
+    }
+    static let accent = Color(uiColor: accentUIColor)
     static let unread = Color(red: 0.16, green: 0.47, blue: 0.96)
     static let star = Color.orange
     static let danger = Color.red

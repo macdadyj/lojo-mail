@@ -24,6 +24,9 @@ struct MailboxView: View {
     @State private var labelFilter: String?
     @State private var recentSearches: [String] = []
     @State private var searchPresented = false
+    @State private var shareSession: ShareSession?
+    @State private var sharePrompt: Conversation?
+    @State private var sharingInFlight = false
     @Environment(\.openReview) private var openReview
 
     private var state: FolderState { model.state(folder) }
@@ -95,6 +98,29 @@ struct MailboxView: View {
             path.append(ThreadRoute(threadId: id, folder: .inbox))
         }
         .task { await applyLaunch() }
+        .shareAnchor(session: shareSession) { id in
+            guard shareSession?.id == id else { return }
+            let files = shareSession?.temporaryFiles ?? []
+            shareSession = nil
+            for file in files { AttachmentFiles.remove(file) }
+        }
+        .confirmationDialog(
+            MessageShare.title,
+            isPresented: Binding(get: { sharePrompt != nil }, set: { if !$0 { sharePrompt = nil } }),
+            titleVisibility: .visible,
+            presenting: sharePrompt
+        ) { conversation in
+            ForEach(MessageShare.choices(body: model.shareBodySource(conversation.latest), selection: ""), id: \.self) { choice in
+                Button {
+                    Task { await commitListShare(conversation.latest, choice: choice) }
+                } label: {
+                    Text(MessageShare.title(choice, verbose: false))
+                }
+                .accessibilityIdentifier(MessageShare.identifier(choice, inContextMenu: false))
+            }
+        } message: { _ in
+            Text("Choose what to share from this message.")
+        }
     }
 
     @ViewBuilder
@@ -180,7 +206,8 @@ struct MailboxView: View {
                             ConversationRow(
                                 conversation: conversation,
                                 me: model.mailbox,
-                                voiceOver: folder == .inbox ? inboxVoiceOver(conversation) : nil
+                                voiceOver: folder == .inbox ? inboxVoiceOver(conversation) : nil,
+                                onShare: { startListShare(conversation) }
                             )
                         }
                     }
@@ -245,8 +272,9 @@ struct MailboxView: View {
         Section {
             ForEach(Conversation.group(messages)) { conversation in
                 NavigationLink(value: ThreadRoute(threadId: conversation.id, folder: conversation.latest.folderValue ?? .inbox)) {
-                    ConversationRow(conversation: conversation, me: model.mailbox, showFolder: true)
+                    ConversationRow(conversation: conversation, me: model.mailbox, showFolder: true, onShare: { startListShare(conversation) })
                 }
+                .contextMenu { listShareButton(conversation) }
                 .listRowBackground(Color(.secondarySystemGroupedBackground))
             }
         } header: {
@@ -384,6 +412,41 @@ struct MailboxView: View {
             Label(conversation.starred ? "Unstar" : "Star", systemImage: conversation.starred ? "star.slash" : "star")
         }
         .tint(Theme.star)
+        listShareButton(conversation)
+    }
+
+    private func listShareButton(_ conversation: Conversation) -> some View {
+        Button {
+            startListShare(conversation)
+        } label: {
+            Label(MessageShare.title, systemImage: "square.and.arrow.up")
+        }
+        .tint(.teal)
+        .accessibilityIdentifier(MessageShare.listIdentifier)
+        .accessibilityHint("Shares the subject, sender, and preview")
+    }
+
+    private func startListShare(_ conversation: Conversation) {
+        let message = conversation.latest
+        let choices = MessageShare.choices(body: model.shareBodySource(message), selection: "")
+        if choices.count == 1, let only = choices.first {
+            Task { await commitListShare(message, choice: only) }
+            return
+        }
+        sharePrompt = conversation
+    }
+
+    private func commitListShare(_ message: Message, choice: MessageShare.Choice) async {
+        guard !sharingInFlight else { return }
+        sharingInFlight = true
+        defer { sharingInFlight = false }
+        guard let built = await model.sharePayload(for: message, choice: choice) else { return }
+        if !built.skipped.isEmpty {
+            model.toast = Toast(text: "\(built.skipped.joined(separator: ", ")) not included", systemImage: "paperclip")
+        }
+        let prepared = ShareActivity.prepare(built.payload)
+        guard !prepared.items.isEmpty else { return }
+        shareSession = ShareSession(items: prepared.items, temporaryFiles: prepared.temporaryFiles)
     }
 
     @ViewBuilder
@@ -559,6 +622,7 @@ struct ConversationRow: View {
     var me: String
     var showFolder = false
     var voiceOver: InboxRowActions?
+    var onShare: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -611,6 +675,7 @@ struct ConversationRow: View {
         ))
         .accessibilityHint("Opens the conversation")
         .accessibilityIdentifier("mail.row.\(conversation.id)")
+        .accessibilityAction(named: Text(MessageShare.title)) { onShare() }
         .modifier(InboxVoiceOverActions(actions: voiceOver))
     }
 

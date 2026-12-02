@@ -251,6 +251,141 @@ final class MailUITests: XCTestCase {
         app.buttons["Close"].tap()
     }
 
+    func testShareFromTheMessageList() {
+        let app = launch()
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.press(forDuration: 1.1)
+        tapListShare(app)
+        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Subject and sender"].exists)
+        shot(app, "share-list-choices")
+        app.buttons["Full message"].tap()
+        assertShareSheet(app)
+        shot(app, "share-sheet-list")
+        dismissShareSheet(app)
+
+        revealListShare(row, in: app)
+        tapListShare(app)
+        XCTAssertTrue(app.buttons["Subject and sender"].waitForExistence(timeout: 4))
+        app.buttons["Subject and sender"].tap()
+        assertShareSheet(app)
+        dismissShareSheet(app)
+
+        app.swipeDown()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        search.tap()
+        search.typeText("Gate")
+        let found = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(found.waitForExistence(timeout: 4))
+        found.press(forDuration: 1.1)
+        tapListShare(app)
+        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
+        app.buttons["Subject and sender"].tap()
+        assertShareSheet(app)
+        dismissShareSheet(app)
+        dismissSearch(app)
+
+        openFolder(app, "Sent")
+        let sent = matching(app, "mail.row.thr_uitest_sent")
+        XCTAssertTrue(sent.waitForExistence(timeout: 6))
+        sent.press(forDuration: 1.1)
+        tapListShare(app)
+        assertShareSheet(app)
+        XCTAssertFalse(app.buttons["Full message"].exists, "A sealed row must not offer the full message")
+        dismissShareSheet(app)
+        shot(app, "share-list-preview")
+    }
+
+    func testShareFromTheOpenMessage() {
+        let app = launch()
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let toolbar = app.buttons["mail.share.toolbar"]
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        XCTAssertEqual(toolbar.label, "Share")
+        shot(app, "share-toolbar")
+        toolbar.tap()
+        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Subject and sender"].exists)
+        XCTAssertFalse(app.buttons["Selected text"].exists, "Selected text stays hidden until text is highlighted")
+        shot(app, "share-toolbar-menu")
+        app.buttons["Subject and sender"].tap()
+        assertShareSheet(app)
+        dismissShareSheet(app)
+
+        selectMessageText(app)
+        toolbar.tap()
+        if !app.buttons["Selected text"].waitForExistence(timeout: 2) {
+            toolbar.tap()
+        }
+        XCTAssertTrue(app.buttons["Selected text"].waitForExistence(timeout: 4), "Selected text was not offered after highlighting the message")
+        app.buttons["Selected text"].tap()
+        assertShareSheet(app)
+        dismissShareSheet(app)
+
+        toolbar.tap()
+        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
+        app.buttons["Full message"].tap()
+        assertShareSheet(app)
+        shot(app, "share-sheet-message")
+        dismissShareSheet(app)
+
+        let sender = app.staticTexts["Ada"].firstMatch
+        XCTAssertTrue(sender.waitForExistence(timeout: 4))
+        sender.press(forDuration: 1.1)
+        let contextFull = app.buttons["Share full message"]
+        XCTAssertTrue(contextFull.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Share subject and sender"].exists)
+        contextFull.tap()
+        assertShareSheet(app)
+        dismissShareSheet(app)
+    }
+
+    func testShareAnAttachmentFromTheIconTheMenuAndALongPress() {
+        let app = launch()
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        XCTAssertTrue(app.buttons["mail.share.toolbar"].waitForExistence(timeout: 8))
+
+        let imageShare = app.buttons["mail.share.attachment.att_uitest"]
+        XCTAssertTrue(reveal(imageShare, in: app), "Share icon for the image is missing")
+        shot(app, "share-attachment-icon")
+        imageShare.tap()
+        assertShareSheet(app)
+        shot(app, "share-sheet-attachment")
+        dismissShareSheet(app)
+
+        let notesActions = app.buttons["Actions for Gate notes.txt"]
+        XCTAssertTrue(reveal(notesActions, in: app), "Attachment actions for the notes file are missing")
+        notesActions.tap()
+        let menuShare = app.buttons["mail.share.attachment.menu.att_uitest_notes"]
+        if menuShare.waitForExistence(timeout: 3) {
+            menuShare.tap()
+        } else {
+            XCTAssertTrue(app.buttons["Share…"].waitForExistence(timeout: 3))
+            app.buttons["Share…"].tap()
+        }
+        assertShareSheet(app)
+        dismissShareSheet(app)
+
+        let attachmentRow = app.descendants(matching: .any)["mail.attachment.row.att_uitest"]
+        XCTAssertTrue(reveal(attachmentRow, in: app) || attachmentRow.waitForExistence(timeout: 2))
+        attachmentRow.press(forDuration: 1.1)
+        let longPressShare = app.buttons["mail.share.attachment.menu.att_uitest"]
+        if longPressShare.waitForExistence(timeout: 3) {
+            longPressShare.tap()
+        } else {
+            XCTAssertTrue(app.buttons["Share…"].waitForExistence(timeout: 3), "Long-press did not show Share…")
+            app.buttons["Share…"].tap()
+        }
+        assertShareSheet(app)
+        dismissShareSheet(app)
+    }
+
     private func launch(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-LojoMailUITest"] + extra
@@ -396,6 +531,70 @@ final class MailUITests: XCTestCase {
         }
         if app.buttons["Approval queue"].waitForExistence(timeout: 2) {
             app.buttons["Approval queue"].tap()
+        }
+    }
+
+    private func tapListShare(_ app: XCUIApplication) {
+        let identified = app.buttons["mail.share.list"]
+        if identified.waitForExistence(timeout: 3) {
+            identified.tap()
+            return
+        }
+        let labeled = app.buttons["Share"]
+        XCTAssertTrue(labeled.waitForExistence(timeout: 3), "Share is missing from the list")
+        labeled.tap()
+    }
+
+    /// Leading swipe. Full swipe still marks read; Share is the extra action.
+    private func revealListShare(_ row: XCUIElement, in app: XCUIApplication) {
+        let share = app.buttons["mail.share.list"]
+        row.swipeRight()
+        if share.waitForExistence(timeout: 2) { return }
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(share.waitForExistence(timeout: 3), "Share swipe action did not appear")
+    }
+
+    private func selectMessageText(_ app: XCUIApplication) {
+        let body = app.textViews["mail.message.body.msg_uitest_gate"]
+        XCTAssertTrue(body.waitForExistence(timeout: 6), "Message text is not on screen")
+        body.doubleTap()
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
+            app.menuItems["Select All"].tap()
+            return
+        }
+        body.press(forDuration: 1.0)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
+            app.menuItems["Select All"].tap()
+        }
+    }
+
+    private func assertShareSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = app.descendants(matching: .any)["mail.share.sheet"]
+        let copy = app.buttons["Copy"]
+        let activity = app.otherElements["ActivityListView"]
+        let collection = app.collectionViews["activityCollectionView"]
+        let appeared = sheet.waitForExistence(timeout: 8)
+            || copy.waitForExistence(timeout: 2)
+            || activity.waitForExistence(timeout: 1)
+            || collection.waitForExistence(timeout: 1)
+        XCTAssertTrue(appeared, "Share sheet did not appear", file: file, line: line)
+    }
+
+    private func dismissShareSheet(_ app: XCUIApplication) {
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 2), close.isHittable {
+            close.tap()
+        } else {
+            app.swipeDown()
+        }
+        let sheet = app.descendants(matching: .any)["mail.share.sheet"]
+        if sheet.exists {
+            _ = sheet.waitForNonExistence(timeout: 4)
+        }
+        if app.buttons["Copy"].exists {
+            app.swipeDown()
         }
     }
 

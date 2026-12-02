@@ -41,6 +41,11 @@ The web app's threat model (`docs/SECURITY.md`) still applies. This covers what 
 - **Received attachments** are decrypted to a temp file with `complete` file protection for Quick Look, Share… or
   Save to Files, deleted when that closes (Save to Files moves the file out), and the temp directory is purged on
   launch and sign-out.
+- **Share** sends only text that is already on screen: the open body, a selection inside that body, or the subject,
+  sender, and snippet on the list. The message text is handed to the system share sheet as a string in memory and is
+  not written to a file or a log. Images go out as images. Other attachments use the same protected temporary file
+  as Quick Look and are removed when the sheet closes. A body that is still sealed, decrypting, or failed is not
+  included, and sharing does not decrypt one.
 - **Attachments you add in Compose** are held in memory only, never written to the phone's disk. Photos are
   re-encoded as JPEG, which drops EXIF location. Files from Files are sent as they are. Each file is uploaded to the
   draft with its SHA-256 and the approval names those hashes in order, so a bot can't swap a file after Jon reviewed it ([API-ATTACHMENTS.md](API-ATTACHMENTS.md)). The camera permission is only asked when you tap

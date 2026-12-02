@@ -15,7 +15,9 @@ struct ThreadView: View {
     @State private var expanded: Set<String> = []
     @State private var compose: ComposeRequest?
     @State private var preview: URL?
-    @State private var sharing: SharedFile?
+    @State private var shareSession: ShareSession?
+    @State private var selections: [String: String] = [:]
+    @State private var sharingInFlight = false
     @State private var saving: URL?
     @State private var opening: String?
     @State private var showKeySetup = false
@@ -81,10 +83,11 @@ struct ThreadView: View {
         .onChange(of: preview) { old, new in
             if new == nil, let old { AttachmentFiles.remove(old) }
         }
-        .sheet(item: $sharing, onDismiss: { AttachmentFiles.purge() }) { file in
-            ActivitySheet(items: [file.url])
-                .presentationDetents([.medium, .large])
-                .ignoresSafeArea()
+        .shareAnchor(session: shareSession) { id in
+            guard shareSession?.id == id else { return }
+            let files = shareSession?.temporaryFiles ?? []
+            shareSession = nil
+            for file in files { AttachmentFiles.remove(file) }
         }
         .fileMover(isPresented: Binding(get: { saving != nil }, set: { if !$0 { cleanUpSaving() } }), file: saving) { result in
             switch result {
@@ -118,6 +121,8 @@ struct ThreadView: View {
                         linksOpenDirectly: model.linksOpenDirectly(message),
                         expanded: expanded.contains(message.id) || message.id == latest?.id,
                         opening: opening,
+                        bodyIdentifier: MessageShare.bodyIdentifier(message.id),
+                        selectedText: selectionBinding(message.id),
                         onToggle: { toggle(message) },
                         onUnlock: { showKeySetup = true },
                         onAttachment: { attachment, action in Task { await open(attachment, of: message, for: action) } }
@@ -183,6 +188,17 @@ struct ThreadView: View {
     @ToolbarContentBuilder
     private var topToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if let message = latest {
+                Menu {
+                    shareButtons(for: message, verbose: false)
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel(MessageShare.title)
+                .accessibilityHint("Shares this message")
+                .accessibilityIdentifier(MessageShare.toolbarIdentifier)
+                .disabled(sharingInFlight)
+            }
             Button {
                 Task {
                     await model.setStar(messages, !starred)
@@ -337,6 +353,70 @@ struct ThreadView: View {
             siReplyAll = true
             siReplyTarget = message
         } label: { Label(SiEntry.replyAllWithSiTitle, systemImage: SiEntry.icon) }
+        shareButtons(for: message, verbose: true)
+    }
+
+    @ViewBuilder
+    private func shareButtons(for message: Message, verbose: Bool) -> some View {
+        let choices = choices(for: message)
+        if choices.contains(.fullMessage) {
+            Button {
+                Task { await commitShare(message, choice: .fullMessage) }
+            } label: {
+                Label(MessageShare.title(.fullMessage, verbose: verbose), systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier(MessageShare.identifier(.fullMessage, inContextMenu: verbose))
+        }
+        if let portion = highlightedSelection(in: choices) {
+            Button {
+                Task { await commitShare(message, choice: .selection(portion)) }
+            } label: {
+                Label(MessageShare.title(.selection(portion), verbose: verbose), systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier(MessageShare.identifier(.selection(portion), inContextMenu: verbose))
+        }
+        if choices.contains(.visibleCard) {
+            Button {
+                Task { await commitShare(message, choice: .visibleCard) }
+            } label: {
+                Label(MessageShare.title(.visibleCard, verbose: verbose), systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier(MessageShare.identifier(.visibleCard, inContextMenu: verbose))
+        }
+    }
+
+    private func highlightedSelection(in choices: [MessageShare.Choice]) -> String? {
+        for choice in choices {
+            if case .selection(let text) = choice { return text }
+        }
+        return nil
+    }
+
+    private func choices(for message: Message) -> [MessageShare.Choice] {
+        MessageShare.choices(body: model.shareBodySource(message), selection: selections[message.id] ?? "")
+    }
+
+    private func selectionBinding(_ id: String) -> Binding<String> {
+        Binding(
+            get: { selections[id] ?? "" },
+            set: { selections[id] = $0 }
+        )
+    }
+
+    private func commitShare(_ message: Message, choice: MessageShare.Choice) async {
+        guard !sharingInFlight else { return }
+        sharingInFlight = true
+        defer { sharingInFlight = false }
+        guard let built = await model.sharePayload(for: message, choice: choice) else { return }
+        if !built.skipped.isEmpty {
+            model.toast = Toast(text: "\(built.skipped.joined(separator: ", ")) not included", systemImage: "paperclip")
+        }
+        presentShare(ShareActivity.prepare(built.payload))
+    }
+
+    private func presentShare(_ prepared: ShareActivity.Prepared) {
+        guard !prepared.items.isEmpty else { return }
+        shareSession = ShareSession(items: prepared.items, temporaryFiles: prepared.temporaryFiles)
     }
 
     private func threadContext(except target: Message) -> String {
@@ -359,7 +439,12 @@ struct ThreadView: View {
     }
 
     private func toggle(_ message: Message) {
-        if expanded.contains(message.id) { expanded.remove(message.id) } else { expanded.insert(message.id) }
+        if expanded.contains(message.id) {
+            expanded.remove(message.id)
+            selections[message.id] = ""
+        } else {
+            expanded.insert(message.id)
+        }
     }
 
     private func load() async {
@@ -388,12 +473,16 @@ struct ThreadView: View {
         opening = attachment.id
         defer { opening = nil }
         do {
-            let url = try await model.openAttachment(attachment, of: message)
             error = nil
             switch action {
-            case .preview: preview = url
-            case .share: sharing = SharedFile(url: url)
-            case .save: saving = url
+            case .preview:
+                preview = try await model.openAttachment(attachment, of: message)
+            case .save:
+                saving = try await model.openAttachment(attachment, of: message)
+            case .share:
+                let data = try await model.attachmentData(attachment, of: message)
+                guard let payload = MessageShare.attachmentPayload(filename: attachment.filename, contentType: attachment.contentType, data: data) else { return }
+                presentShare(ShareActivity.prepare(payload))
             }
         } catch {
             self.error = "\(attachment.filename): \(error.localizedDescription)"
@@ -408,11 +497,6 @@ struct ThreadView: View {
 
 enum AttachmentAction { case preview, share, save }
 
-struct SharedFile: Identifiable {
-    let url: URL
-    var id: URL { url }
-}
-
 struct MessageCard: View {
     var message: Message
     var bodyState: BodyState?
@@ -421,6 +505,8 @@ struct MessageCard: View {
     var linksOpenDirectly: Bool
     var expanded: Bool
     var opening: String?
+    var bodyIdentifier: String
+    var selectedText: Binding<String>
     var onToggle: () -> Void
     var onUnlock: () -> Void
     var onAttachment: (AttachmentMeta, AttachmentAction) -> Void
@@ -448,17 +534,6 @@ struct MessageCard: View {
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
-        .environment(\.openURL, OpenURLAction { url in
-            if let guarded = GuardedLink(marker: url) {
-                pendingLink = guarded
-                return .handled
-            }
-            if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                UIApplication.shared.open(url)
-                return .handled
-            }
-            return .systemAction
-        })
         .confirmationDialog(
             pendingLink?.domain ?? "Open link?",
             isPresented: Binding(get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }),
@@ -522,9 +597,9 @@ struct MessageCard: View {
         switch bodyState {
         case .opened:
             if let parts, !parts.isEmpty {
-                readable(Text(messageAttributedString(parts, direct: linksOpenDirectly)))
+                selectable(messageAttributedString(parts, direct: linksOpenDirectly))
             } else if let text, !text.isEmpty {
-                readable(Text(linkified(text)))
+                selectable(linkified(text))
             } else {
                 readable(Text("(no text)").foregroundStyle(.secondary))
             }
@@ -549,6 +624,23 @@ struct MessageCard: View {
             .lineSpacing(MailReading.bodyLineSpacing)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func selectable(_ text: AttributedString) -> some View {
+        SelectableMessageBody(attributed: text, accessibilityIdentifier: bodyIdentifier, onSelection: { next in
+            if selectedText.wrappedValue != next { selectedText.wrappedValue = next }
+        }, onLink: openMessageLink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func openMessageLink(_ url: URL) {
+        if let guarded = GuardedLink(marker: url) {
+            pendingLink = guarded
+            return
+        }
+        let scheme = url.scheme?.lowercased()
+        guard scheme == "https" || scheme == "http" || scheme == "mailto" else { return }
+        UIApplication.shared.open(url)
     }
 
     private var attachments: some View {
@@ -576,6 +668,17 @@ struct MessageCard: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(name), \(ByteSize.format(attachment.size))")
                     .accessibilityHint("Decrypts and previews the attachment")
+                    Button { onAttachment(attachment, .share) } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body)
+                            .foregroundStyle(Theme.accent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share \(name)")
+                    .accessibilityHint("Shares this attachment")
+                    .accessibilityIdentifier(MessageShare.attachmentIdentifier(attachment.id))
                     Menu {
                         actions(for: attachment)
                     } label: {
@@ -589,6 +692,8 @@ struct MessageCard: View {
                 }
                 .padding(.leading, 10)
                 .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(MessageShare.attachmentRowIdentifier(attachment.id))
                 .contextMenu { actions(for: attachment) }
                 .disabled(opening != nil)
             }
@@ -599,6 +704,7 @@ struct MessageCard: View {
     private func actions(for attachment: AttachmentMeta) -> some View {
         Button { onAttachment(attachment, .preview) } label: { Label("Preview", systemImage: "eye") }
         Button { onAttachment(attachment, .share) } label: { Label("Share…", systemImage: "square.and.arrow.up") }
+            .accessibilityIdentifier(MessageShare.attachmentMenuIdentifier(attachment.id))
         Button { onAttachment(attachment, .save) } label: { Label("Save to Files", systemImage: "folder") }
     }
 }
