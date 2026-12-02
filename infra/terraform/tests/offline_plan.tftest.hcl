@@ -40,6 +40,7 @@ variables {
   send_from_addresses             = []
   extra_receiving_domains         = []
   extra_receiving_addresses       = []
+  tls_rpt_address                 = ""
   trash_purge_mode                = "report"
   web_hosting_enabled             = false
   web_app_label                   = "app"
@@ -1226,4 +1227,98 @@ run "extra_receiving_rules_wait_for_live_stage" {
     condition     = length(aws_ses_receipt_rule.store_extra) == 0
     error_message = "no extra receipt rule before live"
   }
+}
+
+run "tls_rpt_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_ses_receipt_rule.tls_reports) == 0
+    error_message = "no TLS-RPT receipt rule unless tls_rpt_address is set and receiving is live"
+  }
+
+  assert {
+    condition     = length([for s in data.aws_iam_policy_document.mail_bucket.statement : s if s.sid == "AllowSesPutTlsrpt"]) == 0
+    error_message = "the bucket policy has no AllowSesPutTlsrpt statement by default"
+  }
+
+  assert {
+    condition     = one([for s in data.aws_iam_policy_document.mail_bucket.statement : toset(s.resources) if s.sid == "AllowSesPutRaw"]) == toset(["${aws_s3_bucket.mail.arn}/raw/*"])
+    error_message = "AllowSesPutRaw stays limited to raw/*"
+  }
+}
+
+run "tls_rpt_address_adds_a_rule_and_a_prefix_only_policy" {
+  command = plan
+
+  variables {
+    receiving_stage           = "live"
+    extra_receiving_domains   = ["lojo.engineering"]
+    extra_receiving_addresses = ["jon@lojo.engineering"]
+    tls_rpt_address           = "tls-reports@lojo.engineering"
+  }
+
+  assert {
+    condition = (
+      length(aws_ses_receipt_rule.tls_reports) == 1 &&
+      aws_ses_receipt_rule.tls_reports[0].name == "store-raw-tls-reports" &&
+      toset(aws_ses_receipt_rule.tls_reports[0].recipients) == toset(["tls-reports@lojo.engineering"]) &&
+      aws_ses_receipt_rule.tls_reports[0].tls_policy == "Require" &&
+      aws_ses_receipt_rule.tls_reports[0].scan_enabled &&
+      aws_ses_receipt_rule.tls_reports[0].after == "store-raw-lojo-engineering"
+    )
+    error_message = "the TLS-RPT rule accepts only tls-reports@lojo.engineering, requires TLS, scans, and follows store-raw-lojo-engineering"
+  }
+
+  assert {
+    condition = (
+      length(aws_ses_receipt_rule.tls_reports[0].s3_action) == 2 &&
+      one([for a in aws_ses_receipt_rule.tls_reports[0].s3_action : a.object_key_prefix if a.position == 1]) == "tlsrpt/" &&
+      one([for a in aws_ses_receipt_rule.tls_reports[0].s3_action : a.object_key_prefix if a.position == 2]) == "raw/" &&
+      alltrue([for a in aws_ses_receipt_rule.tls_reports[0].s3_action : a.bucket_name == aws_s3_bucket.mail.bucket])
+    )
+    error_message = "the rule writes tlsrpt/ at position 1 and raw/ at position 2, both into the mail bucket"
+  }
+
+  assert {
+    condition = (
+      one([for s in data.aws_iam_policy_document.mail_bucket.statement : toset(s.resources) if s.sid == "AllowSesPutTlsrpt"]) == toset(["${aws_s3_bucket.mail.arn}/tlsrpt/*"]) &&
+      one([for s in data.aws_iam_policy_document.mail_bucket.statement : toset(s.actions) if s.sid == "AllowSesPutTlsrpt"]) == toset(["s3:PutObject"]) &&
+      one([for s in data.aws_iam_policy_document.mail_bucket.statement : s.condition if s.sid == "AllowSesPutTlsrpt"]) == one([for s in data.aws_iam_policy_document.mail_bucket.statement : s.condition if s.sid == "AllowSesPutRaw"])
+    )
+    error_message = "AllowSesPutTlsrpt is PutObject on tlsrpt/* with the same SES conditions as AllowSesPutRaw"
+  }
+
+  assert {
+    condition = (
+      one([for s in data.aws_iam_policy_document.mail_bucket.statement : toset(s.resources) if s.sid == "AllowSesPutRaw"]) == toset(["${aws_s3_bucket.mail.arn}/raw/*"]) &&
+      one([for s in data.aws_iam_policy_document.mail_bucket.statement : toset(s.actions) if s.sid == "AllowSesPutRaw"]) == toset(["s3:PutObject"])
+    )
+    error_message = "AllowSesPutRaw is unchanged and still limited to raw/*"
+  }
+
+  assert {
+    condition = alltrue([
+      for r in flatten([for s in data.aws_iam_policy_document.processor.statement : s.resources]) : !strcontains(r, "tlsrpt")
+    ])
+    error_message = "tlsrpt/ is not in the processor role's S3 resources"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_notification.raw.lambda_function) == 1 &&
+      aws_s3_bucket_notification.raw.lambda_function[0].filter_prefix == "raw/"
+    )
+    error_message = "tlsrpt/ is not in the raw bucket notification filter"
+  }
+}
+
+run "tls_rpt_address_must_be_empty_or_lowercase" {
+  command = plan
+
+  variables {
+    tls_rpt_address = "TLS-Reports@lojo.engineering"
+  }
+
+  expect_failures = [var.tls_rpt_address]
 }

@@ -163,6 +163,36 @@ data "aws_iam_policy_document" "mail_bucket" {
       values   = [local.receipt_rule_arn_pattern]
     }
   }
+
+  # TLS-RPT reports. Same SES conditions as AllowSesPutRaw; only the prefix differs.
+  # tlsrpt/ has no S3 notification and the processor role has no access to it.
+  dynamic "statement" {
+    for_each = var.tls_rpt_address != "" ? [1] : []
+
+    content {
+      sid       = "AllowSesPutTlsrpt"
+      effect    = "Allow"
+      actions   = ["s3:PutObject"]
+      resources = ["${aws_s3_bucket.mail.arn}/tlsrpt/*"]
+
+      principals {
+        type        = "Service"
+        identifiers = ["ses.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "AWS:SourceAccount"
+        values   = [local.account_id]
+      }
+
+      condition {
+        test     = "StringLike"
+        variable = "AWS:SourceArn"
+        values   = [local.receipt_rule_arn_pattern]
+      }
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "mail" {
