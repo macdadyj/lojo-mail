@@ -497,7 +497,7 @@ struct ThreadView: View {
 
 enum AttachmentAction { case preview, share, save }
 
-struct MessageCard<Menu: View>: View {
+struct MessageCard<MessageMenu: View>: View {
     var message: Message
     var bodyState: BodyState?
     var text: String?
@@ -510,7 +510,7 @@ struct MessageCard<Menu: View>: View {
     var onToggle: () -> Void
     var onUnlock: () -> Void
     var onAttachment: (AttachmentMeta, AttachmentAction) -> Void
-    @ViewBuilder var messageMenu: () -> Menu
+    @ViewBuilder var messageMenu: () -> MessageMenu
 
     @State private var pendingLink: GuardedLink?
 
