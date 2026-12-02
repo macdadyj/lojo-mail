@@ -70,7 +70,8 @@ struct SelectableMessageBody: UIViewRepresentable {
         func textViewDidChangeSelection(_ textView: UITextView) {
             let range = textView.selectedRange
             guard range.length > 0, let text = textView.text, let swiftRange = Range(range, in: text) else {
-                onSelection("")
+                // Tapping Share resigns the field and drops the highlight before the menu is built.
+                if textView.isFirstResponder { onSelection("") }
                 return
             }
             onSelection(String(text[swiftRange]))

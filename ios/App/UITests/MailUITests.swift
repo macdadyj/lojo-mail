@@ -257,18 +257,18 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 1.1)
         tapListShare(app)
-        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["Subject and sender"].exists)
+        XCTAssertTrue(shareChoice(app, "mail.share.full", "Full message").waitForExistence(timeout: 4))
+        XCTAssertTrue(shareChoice(app, "mail.share.card", "Subject and sender").exists)
         shot(app, "share-list-choices")
-        app.buttons["Full message"].tap()
+        shareChoice(app, "mail.share.full", "Full message").tap()
         assertShareSheet(app)
         shot(app, "share-sheet-list")
         dismissShareSheet(app)
 
         revealListShare(row, in: app)
         tapListShare(app)
-        XCTAssertTrue(app.buttons["Subject and sender"].waitForExistence(timeout: 4))
-        app.buttons["Subject and sender"].tap()
+        XCTAssertTrue(shareChoice(app, "mail.share.card", "Subject and sender").waitForExistence(timeout: 4))
+        shareChoice(app, "mail.share.card", "Subject and sender").tap()
         assertShareSheet(app)
         dismissShareSheet(app)
 
@@ -281,8 +281,8 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(found.waitForExistence(timeout: 4))
         found.press(forDuration: 1.1)
         tapListShare(app)
-        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
-        app.buttons["Subject and sender"].tap()
+        XCTAssertTrue(shareChoice(app, "mail.share.full", "Full message").waitForExistence(timeout: 4))
+        shareChoice(app, "mail.share.card", "Subject and sender").tap()
         assertShareSheet(app)
         dismissShareSheet(app)
         dismissSearch(app)
@@ -308,27 +308,31 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(toolbar.label, "Share")
         shot(app, "share-toolbar")
         toolbar.tap()
-        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["Subject and sender"].exists)
-        XCTAssertFalse(app.buttons["Selected text"].exists, "Selected text stays hidden until text is highlighted")
+        XCTAssertTrue(shareChoice(app, "mail.share.full", "Full message").waitForExistence(timeout: 4))
+        XCTAssertTrue(shareChoice(app, "mail.share.card", "Subject and sender").exists)
+        XCTAssertFalse(shareChoice(app, "mail.share.selection", "Selected text").exists, "Selected text stays hidden until text is highlighted")
         shot(app, "share-toolbar-menu")
-        app.buttons["Subject and sender"].tap()
+        shareChoice(app, "mail.share.card", "Subject and sender").tap()
         assertShareSheet(app)
         dismissShareSheet(app)
 
         selectMessageText(app)
         toolbar.tap()
-        if !app.buttons["Selected text"].waitForExistence(timeout: 2) {
-            toolbar.tap()
+        let selected = shareChoice(app, "mail.share.selection", "Selected text")
+        if !selected.waitForExistence(timeout: 3) {
+            if app.buttons["mail.share.toolbar"].isHittable {
+                app.buttons["mail.share.toolbar"].tap()
+            }
         }
-        XCTAssertTrue(app.buttons["Selected text"].waitForExistence(timeout: 4), "Selected text was not offered after highlighting the message")
-        app.buttons["Selected text"].tap()
+        XCTAssertTrue(selected.waitForExistence(timeout: 4), "Selected text was not offered after highlighting the message")
+        selected.tap()
         assertShareSheet(app)
         dismissShareSheet(app)
 
         toolbar.tap()
-        XCTAssertTrue(app.buttons["Full message"].waitForExistence(timeout: 4))
-        app.buttons["Full message"].tap()
+        let full = shareChoice(app, "mail.share.full", "Full message")
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        full.tap()
         assertShareSheet(app)
         shot(app, "share-sheet-message")
         dismissShareSheet(app)
@@ -336,9 +340,9 @@ final class MailUITests: XCTestCase {
         let sender = app.staticTexts["Ada"].firstMatch
         XCTAssertTrue(sender.waitForExistence(timeout: 4))
         sender.press(forDuration: 1.1)
-        let contextFull = app.buttons["Share full message"]
+        let contextFull = shareChoice(app, "mail.share.context.full", "Share full message")
         XCTAssertTrue(contextFull.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["Share subject and sender"].exists)
+        XCTAssertTrue(shareChoice(app, "mail.share.context.card", "Share subject and sender").exists)
         contextFull.tap()
         assertShareSheet(app)
         dismissShareSheet(app)
@@ -556,17 +560,26 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 3), "Share swipe action did not appear")
     }
 
+    /// SwiftUI draws the same menu button twice. `firstMatch` is the one XCTest can tap.
+    private func shareChoice(_ app: XCUIApplication, _ identifier: String, _ label: String) -> XCUIElement {
+        let identified = app.buttons.matching(identifier: identifier).firstMatch
+        if identified.exists { return identified }
+        return app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// A double tap selects one word. A long press on the body used to open the message menu and never went idle.
     private func selectMessageText(_ app: XCUIApplication) {
         let body = app.textViews["mail.message.body.msg_uitest_gate"]
         XCTAssertTrue(body.waitForExistence(timeout: 6), "Message text is not on screen")
         body.doubleTap()
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
-            app.menuItems["Select All"].tap()
+        let selectAll = app.menuItems["Select All"].firstMatch
+        if selectAll.waitForExistence(timeout: 1) {
+            selectAll.tap()
             return
         }
-        body.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
-            app.menuItems["Select All"].tap()
+        let selectAllButton = app.buttons["Select All"].firstMatch
+        if selectAllButton.waitForExistence(timeout: 1) {
+            selectAllButton.tap()
         }
     }
 

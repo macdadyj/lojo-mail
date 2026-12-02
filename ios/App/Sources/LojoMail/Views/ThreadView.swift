@@ -125,9 +125,9 @@ struct ThreadView: View {
                         selectedText: selectionBinding(message.id),
                         onToggle: { toggle(message) },
                         onUnlock: { showKeySetup = true },
-                        onAttachment: { attachment, action in Task { await open(attachment, of: message, for: action) } }
+                        onAttachment: { attachment, action in Task { await open(attachment, of: message, for: action) } },
+                        messageMenu: { messageActions(message) }
                     )
-                    .contextMenu { messageActions(message) }
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
@@ -497,7 +497,7 @@ struct ThreadView: View {
 
 enum AttachmentAction { case preview, share, save }
 
-struct MessageCard: View {
+struct MessageCard<Menu: View>: View {
     var message: Message
     var bodyState: BodyState?
     var text: String?
@@ -510,6 +510,7 @@ struct MessageCard: View {
     var onToggle: () -> Void
     var onUnlock: () -> Void
     var onAttachment: (AttachmentMeta, AttachmentAction) -> Void
+    @ViewBuilder var messageMenu: () -> Menu
 
     @State private var pendingLink: GuardedLink?
 
@@ -520,6 +521,7 @@ struct MessageCard: View {
             Button(action: onToggle) { header }
                 .buttonStyle(.plain)
                 .accessibilityHint(expanded ? "" : "Shows the full message")
+                .contextMenu { messageMenu() }
             if expanded {
                 recipients
                 bodyView
