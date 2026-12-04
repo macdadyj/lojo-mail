@@ -255,6 +255,19 @@ export interface Contact {
   email: string;
   name?: string;
   pgpPublicKey?: string;
+  /**
+   * Set only when an assistant added this address. Absent means Jon already
+   * had it: a correspondent from mail he sent or received, or an import.
+   * Ingest will not overwrite a row that is already here.
+   */
+  source?: "assistant";
+  /** False on assistant-added contacts. Absent on Jon's contacts; they are not rewritten. */
+  verified?: boolean;
+  /** `bot:<name>` of the assistant that added it. */
+  addedBy?: string;
+  addedAt?: string;
+  /** Optional note from the assistant. Kept on the contact, not copied into the audit log. */
+  note?: string;
 }
 
 export interface ListQuery {

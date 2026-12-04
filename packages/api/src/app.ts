@@ -305,6 +305,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(await mailbox.backfillVectors(limit));
   });
 
+  /** Contacts, including ones an assistant added (`badge: "added by assistant"`). No OpenPGP keys. */
+  app.get("/v1/contacts", need("read"), async (c) => c.json({ contacts: await mailbox.listContactViews() }));
+
   app.get("/v1/drafts", need("read"), async (c) => {
     const withText = requireBodyScope(c, wantsFlag(c, "text"));
     return c.json({ drafts: await mailbox.listDrafts({ withText }) });

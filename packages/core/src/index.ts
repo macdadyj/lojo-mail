@@ -68,6 +68,8 @@ export {
   validBotName,
 } from "./bots/registry.ts";
 export type { BotCheck, BotEnvelopeKey, BotRecord, BotRegistry, BotScope, BotSummary } from "./bots/registry.ts";
+export { assistantContactLimitsFromEnv, DEFAULT_ASSISTANT_CONTACT_LIMITS } from "./bots/contacts.ts";
+export type { AssistantContactLimits, ContactView } from "./bots/contacts.ts";
 export { DEFAULT_TEST_SEND_LIMITS, LOJO_TEST_RECIPIENT, TEST_SEND_SUBJECT_PREFIX, botTestSend } from "./bots/test-send.ts";
 export type { TestSendInput, TestSendLimits } from "./bots/test-send.ts";
 export type { BlobStore } from "./blob/store.ts";

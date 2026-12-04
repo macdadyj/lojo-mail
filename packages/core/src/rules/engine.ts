@@ -7,7 +7,7 @@ import { buildRawMessage, cleanHeaderValue } from "../mime/compose.ts";
 import { appendMessageId } from "../mime/thread.ts";
 import type { MailSender, OutboundMessage } from "../send.ts";
 import type { MailStore } from "../store/types.ts";
-import type { Draft, LojoConfig, ServerSealedBlob, StoredMessage } from "../types.ts";
+import type { Contact, Draft, LojoConfig, ServerSealedBlob, StoredMessage } from "../types.ts";
 import { AUTO_REPLY_FOOTER, autoSendRefusals, rateLimitRefusals, renderTemplate, replyTextRefusals, type AutoSendContext } from "./autosend.ts";
 import { evaluateRules } from "./match.ts";
 import { emptyRuleHistory, type RuleHistory } from "./history.ts";
@@ -186,6 +186,7 @@ export async function runRuleReply(
   const refusals: string[] = [];
   const shadow = action.mode === "shadow";
   if (action.mode !== "draft") {
+    const target = await replyTarget(deps.store, message.from.email);
     const ctx: AutoSendContext = {
       doc,
       rule,
@@ -195,7 +196,7 @@ export async function runRuleReply(
       enabled: shadow || Boolean(deps.autoSender),
       mailbox: deps.config.mailbox,
       domain: deps.config.domain,
-      recipientUsesPgp: Boolean((await deps.store.getContact(message.from.email))?.pgpPublicKey),
+      ...target,
     };
     refusals.push(...autoSendRefusals(ctx));
     if (action.ai) refusals.push(...replyTextRefusals(text, action.maxChars, incoming).map((reason) => `reply text: ${reason}`));
@@ -298,8 +299,9 @@ export async function dryRunRules(
   const { reply, unsubscribe: unsub, ...rest } = outcome;
   const unsubscribe = unsub ? unsubscribeDryRun({ config: deps.config, enabled: deps.autoSendEnabled }, doc, unsub.rule, unsub.action, message) : null;
   if (!reply) return { outcome: { ...rest, reply: null, unsubscribe } };
+  const target = reply.action.mode !== "draft" ? await replyTarget(deps.store, message.from.email) : null;
   const refusals =
-    reply.action.mode !== "draft"
+    reply.action.mode !== "draft" && target
       ? autoSendRefusals({
           doc,
           rule: reply.rule,
@@ -308,8 +310,14 @@ export async function dryRunRules(
           enabled: reply.action.mode === "shadow" || deps.autoSendEnabled,
           mailbox: deps.config.mailbox,
           domain: deps.config.domain,
-          recipientUsesPgp: Boolean((await deps.store.getContact(message.from.email))?.pgpPublicKey),
+          ...target,
         })
       : [];
   return { outcome: { ...rest, reply: { ruleId: reply.rule.id, mode: reply.action.mode, autoSendRefusals: refusals }, unsubscribe } };
+}
+
+/** OpenPGP and assistant-added are both facts about the contact row, read once. */
+async function replyTarget(store: MailStore, email: string): Promise<{ recipientUsesPgp: boolean; recipientAddedByAssistant: boolean }> {
+  const contact: Contact | null = await store.getContact(email);
+  return { recipientUsesPgp: Boolean(contact?.pgpPublicKey), recipientAddedByAssistant: contact?.source === "assistant" };
 }

@@ -1,6 +1,7 @@
 lojo-bot usage (install path on Santa: /home/jon/lojo-bot-USAGE.txt)
 
 The bot (actor bot:grok) does not send unless a scope below is on.
+add_contact (email, optional name, optional note) records an unverified contact so a draft can address someone new. It does not send. remove_contact undoes only those. Jon's contacts are left alone. Default cap: 10 adds an hour, 30 a day. The bot kill switch stops both.
 Passphrase commands are `lojo-bot admin` and never print the token or the passphrase.
 
 Scopes that send

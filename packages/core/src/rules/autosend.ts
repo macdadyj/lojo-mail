@@ -54,6 +54,11 @@ export interface AutoSendContext {
   domain: string;
   /** The recipient has an OpenPGP key; auto-replies are plaintext only. */
   recipientUsesPgp: boolean;
+  /**
+   * The address this reply would go to was added by an assistant and is
+   * unverified. Auto-send and category auto-replies never target those.
+   */
+  recipientAddedByAssistant: boolean;
 }
 
 /** Every static reason this reply must not go out without Jon. Empty means rate limits are next. */
@@ -82,6 +87,7 @@ export function autoSendRefusals(ctx: AutoSendContext): string[] {
   if (message.ai && (message.ai.category === "phishing" || message.ai.phishingScore >= 40)) out.push("possible phishing");
   if (from === ctx.mailbox.toLowerCase() || from.endsWith(`@${ctx.domain.toLowerCase()}`)) out.push("sender is on Jon's own domain");
   if (ctx.recipientUsesPgp) out.push("recipient uses OpenPGP; auto-replies are plaintext only");
+  if (ctx.recipientAddedByAssistant) out.push("recipient was added by an assistant and is unverified; auto-replies do not go to them");
   for (const blocker of message.replyBlockers ?? []) out.push(`loop guard: ${blocker}`);
   return out;
 }

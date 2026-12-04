@@ -20,7 +20,7 @@ For Jon's own Grok Bot running on Santa Computa, prefer [BOT.md](BOT.md): a bot 
 | Read, search, list folders and drafts | `read` (bodies with `body`) | yes | yes |
 | Label, archive, move to inbox/archive/spam, restore from Trash | `write` | yes | yes |
 | Delete to Trash (soft, restorable for the retention window) | only with `trash` on that token, max 100 per bot per day | with `bridge_trash_enabled` | yes |
-| Write and edit drafts | `write`, to known correspondents only | yes, to anyone | yes |
+| Write and edit drafts | `write`, to known correspondents only. Adding a contact is not in this list: that is `add_contact` on a lojo-bot credential ([BOT.md](BOT.md)), not an agent token | yes, to anyone | yes |
 | Send | **never** | yes (`client-send`), rate limited | through approval |
 | Hard delete | **never** (no route exists) | never | never; only the scheduled purge after the window |
 | Change rules, enable auto-send, release kill switches | **never** | never | yes |

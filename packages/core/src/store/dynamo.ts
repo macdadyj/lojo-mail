@@ -227,4 +227,9 @@ export class DynamoMailStore implements MailStore {
     const items = await this.db.query(this.tables.contacts, { index: "all", keyName: "kind", keyValue: "contact" });
     return items.map((item) => withoutKind<Contact>(item));
   }
+
+  async deleteAssistantContact(email: string): Promise<boolean> {
+    const deleted = await this.db.delete(this.tables.contacts, { email: email.toLowerCase() }, { equals: { source: "assistant" } });
+    return deleted !== null;
+  }
 }

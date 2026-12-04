@@ -221,7 +221,11 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
     if (typeof input.draftId === "string" && input.draftId) {
       if (typeof input.contentHash !== "string") {
         const review = await mailbox.chatSendReview(input.draftId, true);
-        const blocks = mailbox.sendNewBlocks(await mailbox.getDraft(input.draftId).then((view) => view.draft));
+        const draft = await mailbox.getDraft(input.draftId).then((view) => view.draft);
+        const blocks = [
+          ...mailbox.sendNewBlocks(draft),
+          ...(approvalRequired ? [] : await mailbox.assistantSendWaiverBlocks(draft)),
+        ];
         return c.json({ ...review, recipientRefusals: [...review.recipientRefusals, ...blocks], sendable: review.sendable && blocks.length === 0, sent: false, approvalRequired, expiresAt });
       }
       return c.json(
@@ -238,6 +242,17 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
     const draft = await mailbox.composeBotSendNew(input);
     const review = await mailbox.chatSendReview(draft.id, true);
     return c.json({ ...review, sent: false, approvalRequired, expiresAt }, 201);
+  });
+  app.post("/v1/bot/contacts", need("write"), async (c) => {
+    requireBot(c);
+    const input = await body<{ email: unknown; name: unknown; note: unknown }>(c);
+    const added = await mailbox.addAssistantContact({ email: input.email, name: input.name, note: input.note });
+    return c.json(added, added.result === "added" ? 201 : 200);
+  });
+  app.post("/v1/bot/contacts/remove", need("write"), async (c) => {
+    requireBot(c);
+    const input = await body<{ email: unknown }>(c);
+    return c.json(await mailbox.removeAssistantContact(input.email));
   });
   app.post("/v1/bot/test-send", need("test-send"), async (c) => {
     const bot = requireBot(c);

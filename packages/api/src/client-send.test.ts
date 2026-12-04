@@ -161,6 +161,7 @@ test("the global send kill switch stops Thunderbird sends, approved sends and au
     mailbox: JON,
     domain: "cyberphysical.us",
     recipientUsesPgp: false,
+    recipientAddedByAssistant: false,
   });
   assert.ok(refusals.includes("global send kill switch is engaged"));
 

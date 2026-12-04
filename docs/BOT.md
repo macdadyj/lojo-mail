@@ -37,7 +37,7 @@ The token is 32 random bytes. It is shown exactly once, written to a mode-600 fi
 | Scope | Default | Lets the bot |
 | --- | --- | --- |
 | `read` | yes (required) | list folders, inbox, triage, threads, drafts, labels, rules, settings, health, audit log; keyword search; digest |
-| `write` | yes | mark read/unread, flag, set labels, move to inbox/archive/spam, restore from Trash, create/edit/discard drafts, add/remove draft files, submit a draft for Jon's approval, turn any rule **off** |
+| `write` | yes | mark read/unread, flag, set labels, move to inbox/archive/spam, restore from Trash, create/edit/discard drafts, add/remove draft files, submit a draft for Jon's approval, turn any rule **off**, `add_contact` / `remove_contact` (unverified contacts only; see below) |
 | `body` | yes | read message bodies (its own sealed copy, or the server's AI-context text), draft text, semantic search |
 | `trash` | no | move mail to Trash: a soft delete, restorable until the retention window ends (the purge never deletes anything trashed less than 7 days ago), at most 100 per bot per day, recorded as `trashedBy: bot:<name>` |
 | `rules` | no | add, replace, delete and undo **its own** rules (`createdBy: bot`), including trash (soft delete, restorable for the retention window). Every edit needs a `why` and is audited. Never one of Jon's rules, never auto-send. Shadow replies and shadow unsubscribes are saved disabled for Jon ([below](#automated-rules-shadow-first-unsubscribe-proposals)). Jon's switches and limits are untouched |
@@ -47,7 +47,19 @@ The token is 32 random bytes. It is shown exactly once, written to a mode-600 fi
 
 `admin` does not imply any of `rules`, `test-send`, `send-approved` or `send-new`, and none can be given to an ordinary API token. A bot can never mint an approval or call `approve-and-send`, use `/v1/client/send`, export the mailbox, replace the rules document, enable a rule or take one live, release a kill switch, or manage bots. Those routes need Jon's session.
 
-Bot drafts are agent drafts (`origin: agent`): only to existing contacts or thread participants, shown with the "an assistant wrote this" notice, and tagged `bot-draft` in Thunderbird.
+Bot drafts are agent drafts (`origin: agent`): only to existing contacts, contacts the bot added with `add_contact`, or thread participants. They are shown with the "an assistant wrote this" notice, and tagged `bot-draft` in Thunderbird.
+
+### Assistant contacts (`add_contact`)
+
+`add_contact` (email, optional name, optional note) records someone who is not a contact yet, so a later `create_draft` can address them. `list_contacts` shows them. `remove_contact` undoes one the assistant added.
+
+- The row is `source: assistant`, `verified: false`, with `addedBy` (`bot:<name>`) and `addedAt`. The list marks it `badge: "added by assistant"`. The web app has no contacts screen, so that badge is on `GET /v1/contacts` only.
+- Jon's existing contacts are not modified. A duplicate comes back as `result: duplicate`. `remove_contact` refuses them.
+- Nothing is sent. A draft to that address still waits for Jon: the approval queue, or a chat approval note on `send_new` / `send_approved_reply`. A waived send-new window cannot mail an assistant-added contact. Auto-send and category auto-replies will not target one either; the reply falls back to a draft.
+- Refused: role, no-reply, and bulk local parts (`noreply`, `no-reply`, `donotreply`, `mailer-daemon`, `postmaster`, `hostmaster`, `webmaster`, `abuse`, `security`, `admin`, `administrator`, `root`, `info`, `support`, `sales`, `marketing`, `billing`, `newsletter`, `news`, `notify`, `notifications`, `alerts`, `bounce`, `bounces`, `list`, `listserv`, `majordomo`, `announce`, `daemon`, `robot`, `nobody`, `null`, `unsubscribe`), including a plus-tag or dotted suffix (`noreply+x`, `admin.team`). Also Jon's own domain, and a lookalike of its first label: the same label on another TLD (`cyberphysical.com`), one edit after folding `0→o`, `1→l`, `3→e`, `5→s`, `i→l` (`cyberphys1cal.us`), or a label of 8+ characters that contains the other (`cyberphysical-mail.com`). A short overlap such as `cyber@gmail.com` is allowed.
+- Rate limit, per bot: 10 adds an hour and 30 a day. Refused attempts count. Override on the API process with `LOJO_ASSISTANT_CONTACT_PER_HOUR` and `LOJO_ASSISTANT_CONTACT_PER_DAY` (the hour cannot exceed the day). Those variables are not in Terraform; unset means the defaults, and setting them on the Lambda by hand is drift on the next apply.
+- The bot kill switch ("Bot access is switched off") refuses `add_contact` and `remove_contact` on the next request, the same as every other bot call. Each add or remove writes `contact.add` or `contact.remove` with actor, time, address, and result. The note is stored on the contact and is not copied into the audit log.
+- Ingest will not overwrite an assistant-added row. It stays unverified, so auto-replies stay off it, until `remove_contact`.
 
 ## Reading bodies: the bot envelope key (opt-in)
 
@@ -296,7 +308,7 @@ Every bot request writes a `bot.request` audit event (`METHOD /path` and status,
 - Mail metadata and, with `body`, AI-context text. With the bot key too, bodies.
 - Without `send-approved`, it cannot send to anyone but lojo-test, and only with `test-send`, rate limited. With `send-approved`, see the next paragraph.
 - It cannot approve drafts in the app, export, hard-delete, manage bots, enable or promote a send rule, or edit Jon's rules (beyond turning one off). With `rules` it can file and trash via its own rules; those edits are audited and undoable, and `paused` stops them. A send rule it writes stays disabled until Jon enables it.
-- Drafts it writes go only to existing contacts and still wait for Jon.
+- Drafts it writes go only to existing contacts, contacts it added with `add_contact` (unverified; auto-send and a waived send-new window will not mail them), or people already on the thread, and still wait for Jon.
 - It can trash at most 100 messages a day, all restorable, all recorded as `bot:<name>`.
 
 **What `send-approved` adds: the approval is the bot's attestation.** The server never sees the chat between Jon and Grok. `approvalSource: "chat"` and the note are the bot's claim that Jon approved; the server cannot check that the claim is true. So a stolen credential with `send-approved`, or a model talked into it, can send replies Jon never approved, with a made-up note. What bounds that:
@@ -334,6 +346,36 @@ Grant `send-approved` only when the chat channel to Grok is one only Jon can wri
 - `auto_send_enabled` stays `false`; nothing here turns it on.
 
 Expect one extra small S3 object per message once a bot key is registered (about the size of the sealed body).
+
+## Deploying `add_contact` (Lambda code only)
+
+No Terraform, IAM, DNS, receipt rule, `receiving_stage`, or `auto_send_enabled` change. Contacts stay in the existing contacts table; the new fields (`source`, `verified`, `addedBy`, `addedAt`, `note`) are attributes on rows the API already writes. Rate-limit counters use the existing budget table. Defaults are 10 an hour and 30 a day with no new environment variable required.
+
+The API Lambda serves `add_contact`. The processor Lambda runs auto-send, so it needs the same core change or a category auto-reply could still mail an assistant-added contact. `lojo-mail-trash-purge` does not add contacts and does not auto-send; leave it. On Santa, install the new `lojo-bot` bundle or the assistant will not see the operation. That install is not an AWS change.
+
+```bash
+npm ci
+npm test
+npm run build:lambda
+
+# Zip each bundle the way Terraform does: one file, handler api.handler / processor.handler.
+(cd packages/api/dist && zip -q -j /tmp/lojo-mail-api.zip api.mjs)
+(cd packages/pipeline/dist && zip -q -j /tmp/lojo-mail-processor.zip processor.mjs)
+
+aws lambda update-function-code --region us-east-1 \
+  --function-name lojo-mail-api \
+  --zip-file fileb:///tmp/lojo-mail-api.zip
+aws lambda update-function-code --region us-east-1 \
+  --function-name lojo-mail-processor \
+  --zip-file fileb:///tmp/lojo-mail-processor.zip
+
+aws lambda wait function-updated --region us-east-1 --function-name lojo-mail-api
+aws lambda wait function-updated --region us-east-1 --function-name lojo-mail-processor
+```
+
+Do not `terraform apply` for this. The next apply will want to set those two functions back to whatever zip Terraform last hashed; plan and reject it unless you mean to ship this code that way.
+
+Rollback is the same two commands from the previous commit's bundles. Contacts an assistant added stay until `remove_contact` (turn the bot kill switch off first if it is on). They are ordinary contact rows with `source = assistant`.
 
 ## Deploying `send-new` (Lambda code only)
 

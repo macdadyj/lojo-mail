@@ -64,6 +64,12 @@ export interface MailStore {
   putContact(contact: Contact, opts?: { ifAbsent?: boolean }): Promise<boolean>;
   getContact(email: string): Promise<Contact | null>;
   listContacts(): Promise<Contact[]>;
+  /**
+   * Deletes the row only when `source` is `assistant`. Jon's contacts
+   * (no source, or anything else) are left in place. Returns false when
+   * there was nothing to delete.
+   */
+  deleteAssistantContact(email: string): Promise<boolean>;
 }
 
 export type Item = Record<string, unknown>;
