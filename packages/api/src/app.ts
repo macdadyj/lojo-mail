@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { BRIDGE_LABEL, hasScope, type Principal, type Scope, type TokenBook } from "./auth.ts";
-import { actorLabel, auditBotRequest, BOT_LABEL_PREFIX, botPrincipal, isBot, isBotBearer, registerBotRoutes, requestActor } from "./bots.ts";
+import { actorLabel, auditBotRequest, auditRefusedContactAttempt, BOT_LABEL_PREFIX, botPrincipal, contactAttemptAction, isBot, isBotBearer, registerBotRoutes, requestActor } from "./bots.ts";
 import { LoginRateLimited, sourceKey, type LoginThrottle, type Sessions } from "./session.ts";
 
 interface AppDeps {
@@ -76,6 +76,19 @@ const need = (requirement: Requirement) =>
     }
     await next();
   });
+
+/** The email a refused add/remove claimed, when the body is JSON. Never the credential. Empty for every other route. */
+async function claimedContactEmail(c: Context<Env>): Promise<string> {
+  if (!contactAttemptAction(c.req.method, c.req.path)) return "";
+  try {
+    const parsed: unknown = await c.req.json();
+    if (!parsed || typeof parsed !== "object" || !("email" in parsed)) return "";
+    const email = (parsed as { email: unknown }).email;
+    return typeof email === "string" ? email : "";
+  } catch {
+    return "";
+  }
+}
 
 async function body<T>(c: Context<Env>): Promise<Partial<T>> {
   try {
@@ -241,12 +254,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
     let principal: Principal | null;
     if (isBotBearer(authorization)) {
       const bot = await botPrincipal(mailbox, authorization);
-      if ("error" in bot) return c.json({ error: bot.error }, 401);
+      if ("error" in bot) {
+        await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, bot.reason, bot.actor, await claimedContactEmail(c));
+        return c.json({ error: bot.error }, 401);
+      }
       principal = bot.principal;
     } else {
       principal = deps.tokens.principal(authorization, deps.sessions);
     }
-    if (!principal) return c.json({ error: "unauthorized" }, 401);
+    if (!principal) {
+      await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, "unauthorized", undefined, await claimedContactEmail(c));
+      return c.json({ error: "unauthorized" }, 401);
+    }
     c.set("principal", principal);
     await requestActor.run(actorLabel(principal), next);
     deps.accessLog?.({ principal: principal.label, method: c.req.method, path: c.req.path, status: c.res.status });

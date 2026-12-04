@@ -48,6 +48,75 @@ test("contact blocks: role and bulk locals, Jon's domain, and simple lookalikes"
   assert.equal(contactBlockReason("someone@cyberphysical-mail.com", OWN), "lookalike-domain");
 });
 
+test("add_contact refuses subdomains, every-label lookalikes, punycode, short-label variants, and the extra role locals", async () => {
+  const labels = ["lojo"];
+  assert.equal(contactBlockReason("person@mail.cyberphysical.us", OWN), "own-domain");
+  assert.equal(contactBlockReason("person@evil.cyberphysical.us", OWN), "own-domain");
+  assert.equal(contactBlockReason("person@x.cyberphysica1.com", OWN), "lookalike-domain");
+  assert.equal(contactBlockReason("person@xn--cyberphysicl-79j.us", OWN), "punycode");
+  assert.equal(contactBlockReason("person@foo.xn--cyberphysicl-79j.com", OWN), "punycode");
+  assert.equal(contactBlockReason("person@lojo-engineering.com", OWN, labels), "lookalike-domain");
+  assert.equal(contactBlockReason("person@lojo.com", OWN, labels), "lookalike-domain");
+  assert.equal(contactBlockReason("person@loj0-mail.com", OWN, labels), "lookalike-domain");
+  assert.equal(contactBlockReason("person@logical.com", OWN, labels), null);
+  for (const local of ["no_reply", "no.reply", "contact", "hello", "help", "team", "office", "hr", "jobs", "privacy", "legal", "service", "orders"]) {
+    assert.equal(contactBlockReason(`${local}@gmail.com`, OWN), "role-or-bulk-address", local);
+  }
+  assert.equal(contactBlockReason("contact+list@gmail.com", OWN), "role-or-bulk-address");
+
+  const world = await botWorld();
+  for (const email of ["a@mail.cyberphysical.us", "a@evil.cyberphysical.us", "a@x.cyberphysica1.com", "a@xn--cyberphysicl-79j.us", "a@lojo-engineering.com", "hello@gmail.com"]) {
+    await assert.rejects(() => world.mailbox.addAssistantContact({ email, name: "Nope" }), /cannot add/, email);
+    assert.equal(await world.store.getContact(email), null, email);
+  }
+  const blocked = (await world.store.listAudit(20)).filter((event) => event.action === "contact.add" && event.outcome === "blocked");
+  assert.ok(blocked.some((event) => event.detail?.includes("reason:own-domain") && event.detail.includes("mail.cyberphysical.us")));
+  assert.ok(blocked.some((event) => event.detail?.includes("reason:lookalike-domain") && event.detail.includes("x.cyberphysica1.com")));
+  assert.ok(blocked.some((event) => event.detail?.includes("reason:punycode")));
+  assert.ok(blocked.some((event) => event.detail?.includes("reason:lookalike-domain") && event.detail.includes("lojo-engineering.com")));
+  assert.ok(blocked.some((event) => event.detail?.includes("reason:role-or-bulk-address") && event.detail.includes("hello@gmail.com")));
+});
+
+test("invalid name or note, and a store failure, are audited as failed attempts", async () => {
+  const world = await botWorld();
+  await assert.rejects(() => world.mailbox.addAssistantContact({ email: "named@gmail.com", name: 12 }), /name must be text/);
+  const secretNote = `NOTESECRET${"n".repeat(191)}`;
+  await assert.rejects(() => world.mailbox.addAssistantContact({ email: "noted@gmail.com", note: secretNote }), /note is over/);
+  assert.equal(await world.store.getContact("named@gmail.com"), null);
+  assert.equal(await world.store.getContact("noted@gmail.com"), null);
+  const invalid = (await world.store.listAudit(20)).filter((event) => event.action === "contact.add" && event.outcome === "invalid");
+  assert.ok(invalid.some((event) => (event.detail ?? "").includes("named@gmail.com") && (event.detail ?? "").includes("reason:name")));
+  assert.ok(invalid.some((event) => (event.detail ?? "").includes("noted@gmail.com") && (event.detail ?? "").includes("reason:note")));
+  assert.equal(JSON.stringify(invalid).includes("NOTESECRET"), false);
+  assert.ok(invalid.every((event) => event.actor === "bot:grok"));
+
+  const store = world.store;
+  const originalPut = store.putContact.bind(store);
+  store.putContact = () => Promise.reject(new Error("dynamo down"));
+  try {
+    await assert.rejects(() => world.mailbox.addAssistantContact({ email: "stored@gmail.com", name: "A" }), /dynamo down/);
+  } finally {
+    store.putContact = originalPut;
+  }
+  const failed = (await world.store.listAudit(20)).find((event) => event.action === "contact.add" && event.outcome === "error");
+  assert.equal(failed?.actor, "bot:grok");
+  assert.match(failed?.detail ?? "", /email:stored@gmail.com reason:store/);
+  assert.equal(await world.store.getContact("stored@gmail.com"), null);
+
+  await store.putContact(assistant("gone@gmail.com"));
+  const originalDelete = store.deleteAssistantContact.bind(store);
+  store.deleteAssistantContact = () => Promise.reject(new Error("dynamo down"));
+  try {
+    await assert.rejects(() => world.mailbox.removeAssistantContact("gone@gmail.com"), /dynamo down/);
+  } finally {
+    store.deleteAssistantContact = originalDelete;
+  }
+  const removeFailed = (await world.store.listAudit(30)).find((event) => event.action === "contact.remove" && event.outcome === "error");
+  assert.equal(removeFailed?.actor, "bot:grok");
+  assert.match(removeFailed?.detail ?? "", /email:gone@gmail.com reason:store/);
+  assert.equal((await world.store.getContact("gone@gmail.com"))?.source, "assistant");
+});
+
 test("add_contact normalizes, flags the row, dedupes without touching Jon's contact, and audits", async () => {
   const world = await botWorld();
   await world.store.putContact({ email: "ada@example.com", name: "Ada Lovelace", pgpPublicKey: "ADA-KEY" });

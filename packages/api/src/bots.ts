@@ -3,17 +3,21 @@ import {
   BOT_TOKEN_PREFIX,
   BotAdmin,
   botBackfillCandidates,
+  botNameOf,
   botScopes,
   checkBotToken,
   DEFAULT_CHAT_SEND_LIMITS,
+  hashBotToken,
   MailError,
   persistExpiredSendGrants,
+  sameHash,
   sendNewApprovalRequired,
   newId,
   readBotCopy,
   storeBotCopy,
   utcDay,
   type BotCheck,
+  type BotRegistry,
   type Mailbox,
 } from "@lojo/core";
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -64,12 +68,76 @@ function refusalMessage(reason: Refusal): string {
   }
 }
 
+/** The bot name, only when the token hash matches that bot. A kill switch or revoke does not erase the match. A wrong secret does not count. */
+function attributedBot(registry: BotRegistry | null, token: string): string | undefined {
+  const name = botNameOf(token);
+  if (!name || !registry) return undefined;
+  const bot = registry.bots.find((item) => item.name === name);
+  if (!bot || !sameHash(bot.tokenHash, hashBotToken(token))) return undefined;
+  return `${BOT_LABEL_PREFIX}${bot.name}`;
+}
+
+export type BotPrincipal =
+  | { principal: Principal }
+  | { error: string; reason: Refusal; actor?: string };
+
 /** One registry read per request, so revoke, rotate and the kill switch apply to the very next call. */
-export async function botPrincipal(mailbox: Mailbox, authorization: string | undefined): Promise<{ principal: Principal } | { error: string }> {
+export async function botPrincipal(mailbox: Mailbox, authorization: string | undefined): Promise<BotPrincipal> {
+  const token = bearerOf(authorization);
   const registry = await persistExpiredSendGrants(mailbox.store, mailbox.currentTime());
-  const check = checkBotToken(registry, bearerOf(authorization));
-  if (!check.ok) return { error: refusalMessage(check.reason) };
+  const check = checkBotToken(registry, token);
+  if (!check.ok) {
+    const actor = attributedBot(registry, token);
+    return { error: refusalMessage(check.reason), reason: check.reason, ...(actor ? { actor } : {}) };
+  }
   return { principal: { kind: "token", label: `${BOT_LABEL_PREFIX}${check.bot.name}`, scopes: check.bot.scopes as Scope[] } };
+}
+
+/** `add_contact` and `remove_contact` only. Other routes are unchanged. */
+export function contactAttemptAction(method: string, path: string): "contact.add" | "contact.remove" | null {
+  if (method !== "POST") return null;
+  const bare = path.split("?")[0] ?? path;
+  if (bare === "/v1/bot/contacts") return "contact.add";
+  if (bare === "/v1/bot/contacts/remove") return "contact.remove";
+  return null;
+}
+
+/**
+ * A contact add or remove that died in authentication. `actor` is set only when
+ * the token hash matches a bot. Otherwise the row is unattributed and carries no secret.
+ */
+export async function auditRefusedContactAttempt(
+  mailbox: Mailbox,
+  method: string,
+  path: string,
+  reason: string,
+  actor: string | undefined,
+  email: string,
+): Promise<void> {
+  const action = contactAttemptAction(method, path);
+  if (!action) return;
+  const at = mailbox.currentTime();
+  const shown = visibleEmail(email) || "(unreadable)";
+  const identity = actor ? "" : " unattributed";
+  await mailbox.store.putAudit({
+    id: newId("aud"),
+    day: utcDay(at),
+    at: at.toISOString(),
+    action,
+    outcome: "refused",
+    detail: `email:${shown} reason:${reason}${identity}`.slice(0, 300),
+    ...(actor ? { actor } : {}),
+  });
+}
+
+function visibleEmail(value: string): string {
+  let out = "";
+  for (const char of value.trim().toLowerCase()) {
+    const code = char.charCodeAt(0);
+    if (code >= 32 && code < 127) out += char;
+    if (out.length >= 80) break;
+  }
+  return out;
 }
 
 /** One audit row per bot request: method, path (ids, never query strings or bodies) and status. */

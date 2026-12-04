@@ -28,11 +28,11 @@ const NOTE_MAX = 200;
  * Documented in docs/BOT.md. Deliberately a fixed list, not a model judgment.
  */
 const BLOCKED_LOCAL =
-  /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|hostmaster|webmaster|abuse|security|admin|administrator|root|info|support|sales|marketing|billing|newsletter|news|notify|notifications?|alerts?|bounce|bounces|list|listserv|majordomo|announce|daemon|robot|nobody|null|unsubscribe|unsub)([+._-].*)?$/i;
+  /^(no[._-]?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|hostmaster|webmaster|abuse|security|admin|administrator|root|info|support|sales|marketing|billing|newsletter|news|notify|notifications?|alerts?|bounce|bounces|list|listserv|majordomo|announce|daemon|robot|nobody|null|unsubscribe|unsub|contact|hello|help|team|office|hr|jobs|privacy|legal|service|orders)([+._-].*)?$/i;
 
 const EMAIL = /^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
-export type ContactBlockReason = "role-or-bulk-address" | "own-domain" | "lookalike-domain";
+export type ContactBlockReason = "role-or-bulk-address" | "own-domain" | "lookalike-domain" | "punycode";
 
 /** What list_contacts and add_contact return. No OpenPGP key. */
 export interface ContactView {
@@ -98,27 +98,80 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length] ?? 0;
 }
 
+/** Brand labels worth comparing: every label of an own domain except its TLD, plus extras such as the mailbox local part. */
+function protectedLabels(ownDomains: readonly string[], extraLabels: readonly string[]): string[] {
+  const labels = new Set<string>();
+  const add = (label: string) => {
+    const folded = foldLabel(label);
+    if (folded.length >= 3) labels.add(folded);
+  };
+  for (const domain of ownDomains) {
+    const parts = domain.toLowerCase().split(".");
+    for (const part of parts.slice(0, -1)) add(part);
+  }
+  for (const label of extraLabels) add(label);
+  return [...labels];
+}
+
+function looksLike(candidate: string, own: string): boolean {
+  const parts = candidate.split("-").filter((part) => part.length > 0);
+  const foldedParts = parts.map((part) => foldLabel(part));
+  const whole = foldLabel(candidate);
+  if (!own || !whole) return false;
+  if (whole === own || foldedParts.includes(own)) return true;
+  if (own.length >= 8) {
+    if (levenshtein(whole, own) <= 1) return true;
+    const shorter = Math.min(whole.length, own.length);
+    if (shorter >= 8 && (whole.includes(own) || own.includes(whole))) return true;
+    return foldedParts.some((part) => {
+      if (part.length < 3) return false;
+      if (levenshtein(part, own) <= 1) return true;
+      const partShorter = Math.min(part.length, own.length);
+      return partShorter >= 8 && (part.includes(own) || own.includes(part));
+    });
+  }
+  // Short labels (lojo): exact, a hyphen segment, or a longer variant that starts with the label.
+  if (whole.startsWith(own) && whole.length > own.length) return true;
+  return foldedParts.some((part) => part.startsWith(own) && part.length >= own.length);
+}
+
 /**
- * Own domain, or a lookalike of its first label: same label on another TLD
- * (`cyberphysical.com`), one edit (`cyberphysica1.us`, `cycberphysical.us`),
- * or a label of 8+ characters that contains the other (`cyberphysical-mail.com`).
- * Shorter accidental overlaps (`cyber.us`) are left alone.
+ * Refuses an assistant adding:
+ * - a role, no-reply, or bulk local part
+ * - any `xn--` (punycode) label
+ * - Jon's own domain or a subdomain of it (`mail.cyberphysical.us`)
+ * - a lookalike of any label, not only the first (`x.cyberphysica1.com`)
+ * - a hyphen or confusable variant of a short own label (`lojo-engineering.com`)
+ *
+ * A short accidental overlap such as `cyber@gmail.com` is left alone.
+ * `extraLabels` are own labels that are not a domain label, usually the mailbox local part.
  */
-export function contactBlockReason(email: string, ownDomains: readonly string[]): ContactBlockReason | null {
-  const at = email.lastIndexOf("@");
-  const local = email.slice(0, at);
-  const domain = email.slice(at + 1);
+export function contactBlockReason(email: string, ownDomains: readonly string[], extraLabels: readonly string[] = []): ContactBlockReason | null {
+  const normalized = email.trim().toLowerCase();
+  const at = normalized.lastIndexOf("@");
+  const local = normalized.slice(0, at);
+  const domain = normalized.slice(at + 1);
   if (BLOCKED_LOCAL.test(local)) return "role-or-bulk-address";
-  const theirs = foldLabel(domain.split(".")[0] ?? "");
+  const labels = [...local.split("."), ...domain.split(".")];
+  if (labels.some((label) => label.startsWith("xn--"))) return "punycode";
   for (const own of ownDomains) {
-    if (domain === own) return "own-domain";
-    const mine = foldLabel(own.split(".")[0] ?? "");
-    if (!theirs || !mine) continue;
-    if (theirs === mine || levenshtein(theirs, mine) <= 1) return "lookalike-domain";
-    const shorter = Math.min(theirs.length, mine.length);
-    if (shorter >= 8 && (theirs.includes(mine) || mine.includes(theirs))) return "lookalike-domain";
+    const zone = own.toLowerCase();
+    if (domain === zone || domain.endsWith(`.${zone}`)) return "own-domain";
+  }
+  const ownLabels = protectedLabels(ownDomains, extraLabels);
+  for (const label of domain.split(".")) {
+    if (ownLabels.some((own) => looksLike(label, own))) return "lookalike-domain";
   }
   return null;
+}
+
+/** Mailbox local part and any other short label that is Jon's, for hyphen variants such as `lojo-engineering.com`. */
+export function ownLabelsOf(config: Pick<LojoConfig, "localPart" | "mailbox">): string[] {
+  const labels = new Set<string>();
+  if (config.localPart) labels.add(config.localPart.toLowerCase());
+  const local = config.mailbox.toLowerCase().split("@")[0];
+  if (local) labels.add(local);
+  return [...labels];
 }
 
 export function ownDomainsOf(config: Pick<LojoConfig, "domain" | "mailbox" | "sendFrom">): string[] {
@@ -188,7 +241,7 @@ function auditDetail(email: string, extra?: string): string {
 
 export interface AssistantContactDeps {
   store: MailStore;
-  config: Pick<LojoConfig, "domain" | "mailbox" | "sendFrom">;
+  config: Pick<LojoConfig, "domain" | "mailbox" | "sendFrom" | "localPart">;
   actor: string;
   now: Date;
   limits: AssistantContactLimits;
@@ -211,52 +264,66 @@ export async function addAssistantContact(deps: AssistantContactDeps, input: { e
     email = normalizeContactEmail(input.email);
   } catch (error) {
     const shown = typeof input.email === "string" ? cleanHeaderValue(input.email).toLowerCase().slice(0, 80) : "";
-    await deps.audit("contact.add", "invalid", auditDetail(shown || "(unreadable)"));
+    await deps.audit("contact.add", "invalid", auditDetail(shown || "(unreadable)", "reason:email"));
     throw error;
   }
-  const name = optionalText(input.name, "name", NAME_MAX);
-  const note = optionalText(input.note, "note", NOTE_MAX);
-
-  const hour = Math.floor(deps.now.getTime() / 3_600_000);
-  const day = utcDay(deps.now);
-  const perHour = await deps.store.bumpCounter(`contactadd:${deps.actor}:h${hour}`, new Date((hour + 2) * 3_600_000));
-  const perDay = await deps.store.bumpCounter(`contactadd:${deps.actor}:${day}`, new Date(Date.parse(`${day}T00:00:00Z`) + 2 * 86_400_000));
-  if (perHour > deps.limits.perHour || perDay > deps.limits.perDay) {
-    const which = perHour > deps.limits.perHour ? `${deps.limits.perHour} an hour` : `${deps.limits.perDay} a day`;
-    await deps.audit("contact.add", "rate_limited", auditDetail(email, `limit:${which}`));
-    throw new MailError(`At most ${deps.limits.perHour} contacts an hour and ${deps.limits.perDay} a day`, "rate_limited");
+  let name: string | undefined;
+  let note: string | undefined;
+  try {
+    name = optionalText(input.name, "name", NAME_MAX);
+    note = optionalText(input.note, "note", NOTE_MAX);
+  } catch (error) {
+    const field = error instanceof MailError && error.message.startsWith("note") ? "note" : "name";
+    await deps.audit("contact.add", "invalid", auditDetail(email, `reason:${field}`));
+    throw error;
   }
 
-  const block = contactBlockReason(email, ownDomainsOf(deps.config));
-  if (block) {
-    await deps.audit("contact.add", "blocked", auditDetail(email, `reason:${block}`));
-    throw new MailError(blockMessage(block, email), "forbidden");
-  }
+  try {
+    const hour = Math.floor(deps.now.getTime() / 3_600_000);
+    const day = utcDay(deps.now);
+    const perHour = await deps.store.bumpCounter(`contactadd:${deps.actor}:h${hour}`, new Date((hour + 2) * 3_600_000));
+    const perDay = await deps.store.bumpCounter(`contactadd:${deps.actor}:${day}`, new Date(Date.parse(`${day}T00:00:00Z`) + 2 * 86_400_000));
+    if (perHour > deps.limits.perHour || perDay > deps.limits.perDay) {
+      const which = perHour > deps.limits.perHour ? `${deps.limits.perHour} an hour` : `${deps.limits.perDay} a day`;
+      await deps.audit("contact.add", "rate_limited", auditDetail(email, `limit:${which}`));
+      throw new MailError(`At most ${deps.limits.perHour} contacts an hour and ${deps.limits.perDay} a day`, "rate_limited");
+    }
 
-  const existing = await deps.store.getContact(email);
-  if (existing) {
-    await deps.audit("contact.add", "duplicate", auditDetail(email, `source:${existing.source === "assistant" ? "assistant" : "existing"}`));
-    return { result: "duplicate", contact: presentContact(existing) };
-  }
+    const block = contactBlockReason(email, ownDomainsOf(deps.config), ownLabelsOf(deps.config));
+    if (block) {
+      await deps.audit("contact.add", "blocked", auditDetail(email, `reason:${block}`));
+      throw new MailError(blockMessage(block, email), "forbidden");
+    }
 
-  const contact: Contact = {
-    email,
-    ...(name ? { name } : {}),
-    ...(note ? { note } : {}),
-    source: "assistant",
-    verified: false,
-    addedBy: deps.actor,
-    addedAt: deps.now.toISOString(),
-  };
-  const wrote = await deps.store.putContact(contact, { ifAbsent: true });
-  if (!wrote) {
-    const winner = await deps.store.getContact(email);
-    await deps.audit("contact.add", "duplicate", auditDetail(email, "source:race"));
-    if (!winner) throw new MailError("Could not store that contact", "conflict");
-    return { result: "duplicate", contact: presentContact(winner) };
+    const existing = await deps.store.getContact(email);
+    if (existing) {
+      await deps.audit("contact.add", "duplicate", auditDetail(email, `source:${existing.source === "assistant" ? "assistant" : "existing"}`));
+      return { result: "duplicate", contact: presentContact(existing) };
+    }
+
+    const contact: Contact = {
+      email,
+      ...(name ? { name } : {}),
+      ...(note ? { note } : {}),
+      source: "assistant",
+      verified: false,
+      addedBy: deps.actor,
+      addedAt: deps.now.toISOString(),
+    };
+    const wrote = await deps.store.putContact(contact, { ifAbsent: true });
+    if (!wrote) {
+      const winner = await deps.store.getContact(email);
+      await deps.audit("contact.add", "duplicate", auditDetail(email, "source:race"));
+      if (!winner) throw new MailError("Could not store that contact", "conflict");
+      return { result: "duplicate", contact: presentContact(winner) };
+    }
+    await deps.audit("contact.add", "added", auditDetail(email));
+    return { result: "added", contact: presentContact(contact) };
+  } catch (error) {
+    if (error instanceof MailError) throw error;
+    await deps.audit("contact.add", "error", auditDetail(email, "reason:store"));
+    throw error;
   }
-  await deps.audit("contact.add", "added", auditDetail(email));
-  return { result: "added", contact: presentContact(contact) };
 }
 
 function blockMessage(reason: ContactBlockReason, email: string): string {
@@ -267,6 +334,8 @@ function blockMessage(reason: ContactBlockReason, email: string): string {
       return `${email} is on Jon's own domain. Assistants cannot add those.`;
     case "lookalike-domain":
       return `${email} looks like Jon's own domain. Assistants cannot add those.`;
+    case "punycode":
+      return `${email} uses a punycode label. Assistants cannot add those.`;
     default: {
       const unexpected: never = reason;
       throw new Error(`Unknown contact block ${String(unexpected)}`);
@@ -277,21 +346,34 @@ function blockMessage(reason: ContactBlockReason, email: string): string {
 /** Remove a contact an assistant added. Jon's contacts are refused and left in place. */
 export async function removeAssistantContact(deps: AssistantContactDeps, emailInput: unknown): Promise<{ result: "removed"; email: string }> {
   requireBot(deps.actor);
-  const email = normalizeContactEmail(emailInput);
-  const existing = await deps.store.getContact(email);
-  if (!existing) {
-    await deps.audit("contact.remove", "missing", auditDetail(email));
-    throw new MailError(`No contact ${email}`, "not_found");
+  let email: string;
+  try {
+    email = normalizeContactEmail(emailInput);
+  } catch (error) {
+    const shown = typeof emailInput === "string" ? cleanHeaderValue(emailInput).toLowerCase().slice(0, 80) : "";
+    await deps.audit("contact.remove", "invalid", auditDetail(shown || "(unreadable)", "reason:email"));
+    throw error;
   }
-  if (existing.source !== "assistant") {
-    await deps.audit("contact.remove", "refused", auditDetail(email, "reason:not-assistant"));
-    throw new MailError(`${email} was not added by an assistant. Assistants cannot remove Jon's contacts.`, "forbidden");
+  try {
+    const existing = await deps.store.getContact(email);
+    if (!existing) {
+      await deps.audit("contact.remove", "missing", auditDetail(email));
+      throw new MailError(`No contact ${email}`, "not_found");
+    }
+    if (existing.source !== "assistant") {
+      await deps.audit("contact.remove", "refused", auditDetail(email, "reason:not-assistant"));
+      throw new MailError(`${email} was not added by an assistant. Assistants cannot remove Jon's contacts.`, "forbidden");
+    }
+    const removed = await deps.store.deleteAssistantContact(email);
+    if (!removed) {
+      await deps.audit("contact.remove", "refused", auditDetail(email, "reason:changed"));
+      throw new MailError(`${email} changed before it could be removed`, "conflict");
+    }
+    await deps.audit("contact.remove", "removed", auditDetail(email, `by:${existing.addedBy ?? deps.actor}`));
+    return { result: "removed", email };
+  } catch (error) {
+    if (error instanceof MailError) throw error;
+    await deps.audit("contact.remove", "error", auditDetail(email, "reason:store"));
+    throw error;
   }
-  const removed = await deps.store.deleteAssistantContact(email);
-  if (!removed) {
-    await deps.audit("contact.remove", "refused", auditDetail(email, "reason:changed"));
-    throw new MailError(`${email} changed before it could be removed`, "conflict");
-  }
-  await deps.audit("contact.remove", "removed", auditDetail(email, `by:${existing.addedBy ?? deps.actor}`));
-  return { result: "removed", email };
 }

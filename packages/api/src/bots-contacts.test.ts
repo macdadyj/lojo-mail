@@ -62,6 +62,15 @@ test("add_contact is a bot operation: validate, dedupe, audit, and the kill swit
   const removeOff = await app.call("/v1/bot/contacts/remove", { token, body: { email: "rabbitfne@gmail.com" } });
   assert.equal(removeOff.status, 401);
   assert.equal((await app.store.getContact("rabbitfne@gmail.com"))?.source, "assistant");
+  const refused = (await app.store.listAudit(50)).filter((event) => event.outcome === "refused");
+  const addedOff = refused.find((event) => event.action === "contact.add" && (event.detail ?? "").includes("other@gmail.com"));
+  assert.equal(addedOff?.actor, "bot:grok");
+  assert.match(addedOff?.detail ?? "", /reason:kill_switch/);
+  assert.doesNotMatch(addedOff?.detail ?? "", /unattributed/);
+  const removedOff = refused.find((event) => event.action === "contact.remove" && (event.detail ?? "").includes("rabbitfne@gmail.com"));
+  assert.equal(removedOff?.actor, "bot:grok");
+  assert.match(removedOff?.detail ?? "", /reason:kill_switch/);
+  assert.equal(JSON.stringify(refused).includes(token), false);
 });
 
 test("the contact add rate limit is the HTTP 429 from the mailbox limits", async () => {
@@ -131,4 +140,45 @@ test("a waived send-new window cannot mail an assistant-added contact; Jon's cha
   assert.equal(approved.status, 200, approved.text);
   assert.equal(approved.json.approval, "chat");
   assert.equal(app.sender.sent.length, 1);
+});
+
+test("revoked, bad, and unknown callers leave a contact audit row, attributed only when the token matches", async () => {
+  const { app, session, token } = await bot();
+  const fake = `lbt_grok_${"a".repeat(43)}`;
+  const bad = await app.call("/v1/bot/contacts/remove", { token: fake, body: { email: "bad@gmail.com" } });
+  assert.equal(bad.status, 401);
+  const garbage = await app.call("/v1/bot/contacts", { token: "not-a-bot-token", body: { email: "who@gmail.com" } });
+  assert.equal(garbage.status, 401);
+  const malformed = await app.call("/v1/bot/contacts", { token: "lbt_grok_short", body: { email: "short@gmail.com" } });
+  assert.equal(malformed.status, 401);
+
+  assert.equal((await app.call("/v1/bots/grok/revoke", { token: session, body: {} })).status, 200);
+  const revoked = await app.call("/v1/bot/contacts", { token, body: { email: "revoked@gmail.com", name: "R" } });
+  assert.equal(revoked.status, 401);
+  assert.match(revoked.text, /revoked/);
+
+  const rows = (await app.store.listAudit(40)).filter((event) => event.outcome === "refused");
+  const revokedRow = rows.find((event) => (event.detail ?? "").includes("revoked@gmail.com"));
+  assert.equal(revokedRow?.action, "contact.add");
+  assert.equal(revokedRow?.actor, "bot:grok");
+  assert.match(revokedRow?.detail ?? "", /reason:revoked/);
+  assert.doesNotMatch(revokedRow?.detail ?? "", /unattributed/);
+
+  const badRow = rows.find((event) => (event.detail ?? "").includes("bad@gmail.com"));
+  assert.equal(badRow?.action, "contact.remove");
+  assert.equal(badRow?.actor, undefined);
+  assert.match(badRow?.detail ?? "", /reason:bad_token unattributed/);
+
+  const garbageRow = rows.find((event) => (event.detail ?? "").includes("who@gmail.com"));
+  assert.equal(garbageRow?.actor, undefined);
+  assert.match(garbageRow?.detail ?? "", /reason:unauthorized unattributed/);
+
+  const malformedRow = rows.find((event) => (event.detail ?? "").includes("short@gmail.com"));
+  assert.equal(malformedRow?.actor, undefined);
+  assert.match(malformedRow?.detail ?? "", /reason:malformed unattributed/);
+
+  const dumped = JSON.stringify(rows);
+  assert.equal(dumped.includes(token), false);
+  assert.equal(dumped.includes(fake), false);
+  assert.equal(await app.store.getContact("revoked@gmail.com"), null);
 });

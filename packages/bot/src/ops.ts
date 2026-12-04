@@ -282,7 +282,7 @@ export const ops: Op[] = [
       "Add a contact so you can draft to someone who is not one yet. Arguments: email (required), name, and an optional note. " +
       "The address is stored unverified with source assistant, and with who added it and when. It does not send mail, and it does not change a contact Jon already had: a duplicate is returned as result duplicate. " +
       "Sending still needs Jon's own approval (the draft approval queue, or a chat approval note). A waived send-new window cannot mail these contacts, and auto-replies will not either. " +
-      "Refuses role, no-reply, and bulk addresses, Jon's own domain, and lookalike domains. Rate limited (default 10 an hour and 30 a day). Stopped when bot access is switched off.",
+      "Refuses role, no-reply, and bulk addresses (including contact, hello, help, team, office), Jon's domain and its subdomains, punycode labels, and lookalikes of any label (including lojo-engineering.com). Rate limited (default 10 an hour and 30 a day). Stopped when bot access is switched off. A refused call is still audited.",
     scopes: ["write"],
     annotations: CHANGES,
     schema: z.object({
