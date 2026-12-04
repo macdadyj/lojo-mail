@@ -31,7 +31,8 @@ Environment
 
 Nothing here sends mail except send_test_to_lojo_test (lojo-test@cyberphysical.us only),
 send_approved_reply (a reply Jon approved in chat), and send_new (a new message,
-only when Jon has granted send-new). Other drafts wait for Jon.`;
+only when Jon has granted send-new). add_contact only records an unverified
+contact so a draft can address them. Other drafts wait for Jon.`;
 
 async function ask(question: string, hidden: boolean): Promise<string> {
   if (!process.stdin.isTTY) throw new BotConfigError("lojo-bot admin asks for your passphrase on a terminal");

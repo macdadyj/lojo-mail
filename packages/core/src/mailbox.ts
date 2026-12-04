@@ -19,6 +19,15 @@ import {
   sendNewAuditDetail,
   type ChatSendLimits,
 } from "./bots/chat-send.ts";
+import {
+  addAssistantContact as recordAssistantContact,
+  assistantAddedRecipients,
+  DEFAULT_ASSISTANT_CONTACT_LIMITS,
+  presentContact,
+  removeAssistantContact as dropAssistantContact,
+  type AssistantContactLimits,
+  type ContactView,
+} from "./bots/contacts.ts";
 import { botTestSend, type TestSendInput, type TestSendLimits } from "./bots/test-send.ts";
 import { DEFAULT_CLIENT_SEND_LIMITS, sendFromClient, type ClientSendInput, type ClientSendLimits, type ClientSendResult } from "./client-send.ts";
 import {
@@ -101,6 +110,8 @@ export interface MailboxDeps {
   /** Sent copies also get a bot copy when a bot envelope key is registered. */
   botCopies?: boolean;
   testSendLimits?: TestSendLimits;
+  /** How many contacts one assistant may add. Defaults to 10 an hour and 30 a day. */
+  assistantContactLimits?: AssistantContactLimits;
   /** Who the current API request is (`bot:<name>`, `human`, ...). Stamped on every audit event this mailbox writes. */
   auditActor?: () => string | undefined;
   styleGuide: string;
@@ -661,6 +672,47 @@ export class Mailbox {
     return completion.text.trim();
   }
 
+  /** Contacts, without OpenPGP keys. Assistant-added rows carry `badge: "added by assistant"`. */
+  async listContactViews(): Promise<ContactView[]> {
+    const contacts = await this.deps.store.listContacts();
+    return contacts.map(presentContact).sort((a, b) => a.email.localeCompare(b.email));
+  }
+
+  /**
+   * Record an unverified contact so an assistant can draft to them.
+   * Does not send. Jon's existing contacts are not modified.
+   */
+  async addAssistantContact(input: { email: unknown; name?: unknown; note?: unknown }) {
+    return recordAssistantContact(this.assistantContactDeps(), input);
+  }
+
+  /** Undo add_contact. Refuses a contact Jon already had. */
+  async removeAssistantContact(email: unknown) {
+    return dropAssistantContact(this.assistantContactDeps(), email);
+  }
+
+  /**
+   * Why a send that skipped Jon's per-message approval must not go out.
+   * Empty when every recipient is one Jon already had, or there are none.
+   */
+  async assistantSendWaiverBlocks(draft: Pick<Draft, "to" | "cc" | "bcc">): Promise<string[]> {
+    const emails = [...draft.to, ...draft.cc, ...(draft.bcc ?? [])].map((item) => item.email);
+    const added = await assistantAddedRecipients(this.deps.store, emails);
+    if (added.length === 0) return [];
+    return [`an assistant-added contact needs Jon's own approval; a waived send window cannot mail them: ${added.join(", ")}`];
+  }
+
+  private assistantContactDeps() {
+    return {
+      store: this.deps.store,
+      config: this.deps.config,
+      actor: this.deps.auditActor?.() ?? "",
+      now: this.now(),
+      limits: this.deps.assistantContactLimits ?? DEFAULT_ASSISTANT_CONTACT_LIMITS,
+      audit: (action: string, outcome: string, detail: string) => this.audit(action, outcome, { detail }),
+    };
+  }
+
   private async assertKnownRecipients(emails: string[], threadId: string | undefined): Promise<void> {
     const thread = threadId ? await this.deps.store.getThread(threadId) : null;
     const participants = new Set((thread?.participants ?? []).map((email) => email.toLowerCase()));
@@ -669,7 +721,7 @@ export class Mailbox {
       if (participants.has(lower)) continue;
       if (await this.deps.store.getContact(lower)) continue;
       throw new MailError(
-        `${email} is not a known correspondent. Assistants can only draft to existing contacts or to participants of the thread being answered. Write this draft yourself in the web app.`,
+        `${email} is not a known correspondent. Assistants can only draft to existing contacts or to participants of the thread being answered. A bot credential can add_contact first; that contact stays unverified and sending still needs Jon. Otherwise write this draft yourself in the web app.`,
         "forbidden",
       );
     }
@@ -1465,6 +1517,9 @@ export class Mailbox {
       note = String(input.approvalNote);
     } else if (input.approvalNote !== undefined && input.approvalNote !== null && input.approvalNote !== "") {
       await refuse("note", "This window does not use chat approval. Omit approvalNote; the audit records approval:waived.", "invalid");
+    } else {
+      const waiver = await this.assistantSendWaiverBlocks(draft);
+      if (waiver.length > 0) await refuse("assistant_contact", waiver.join("; "), "forbidden");
     }
     const rate = await chatSendRateRefusals(this.deps.store, input.bot, input.limits, this.now());
     if (rate.length > 0) await refuse("rate_limited", rate.join("; "), "rate_limited");

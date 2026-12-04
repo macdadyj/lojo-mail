@@ -243,7 +243,7 @@ test("the MCP server advertises only the tools the credential may call, results 
 
   const names = (await client.listTools()).tools.map((tool) => tool.name);
   assert.deepEqual(names.sort(), allowedOps(ctx.scopes).map((item) => item.name).sort());
-  for (const required of ["list_inbox", "read_message", "search", "digest", "draft_reply", "create_draft", "attach_file", "list_drafts", "discard_draft", "move_message", "list_rules", "health", "audit_log", "settings"]) {
+  for (const required of ["list_inbox", "read_message", "search", "digest", "draft_reply", "create_draft", "add_contact", "remove_contact", "list_contacts", "attach_file", "list_drafts", "discard_draft", "move_message", "list_rules", "health", "audit_log", "settings"]) {
     assert.ok(names.includes(required), required);
   }
   assert.equal(names.includes("send_test_to_lojo_test"), false);
@@ -260,7 +260,7 @@ test("the MCP server advertises only the tools the credential may call, results 
 
 test("every op name required by the plan exists", () => {
   const names = ops.map((item) => item.name);
-  for (const required of ["list_inbox", "read_message", "search", "digest", "draft_reply", "create_draft", "attach_file", "list_drafts", "discard_draft", "move_message", "trash_message", "list_rules", "upsert_rule", "delete_rule", "undo_last_change", "health", "audit_log", "settings", "send_test_to_lojo_test", "send_new"]) {
+  for (const required of ["list_inbox", "read_message", "search", "digest", "draft_reply", "create_draft", "add_contact", "remove_contact", "list_contacts", "attach_file", "list_drafts", "discard_draft", "move_message", "trash_message", "list_rules", "upsert_rule", "delete_rule", "undo_last_change", "health", "audit_log", "settings", "send_test_to_lojo_test", "send_new"]) {
     assert.ok(names.includes(required), required);
   }
   assert.equal(
@@ -388,4 +388,32 @@ test("send_new is hidden until Jon opens a window, then composes without sending
   assert.match(rolled.join("\n"), /send-new is off/);
   const after = await botContext(plain.santa.env, fetchFor(app));
   assert.equal(after.scopes.includes("send-new"), false);
+});
+
+test("add_contact is advertised, drafts to the new address, and the kill switch refuses it", async () => {
+  const app = await testApp();
+  const { ctx } = await setUp(app, "read,write,body", false);
+  assert.ok(allowedOps(ctx.scopes).some((item) => item.name === "add_contact"));
+  assert.match(ops.find((item) => item.name === "add_contact")?.description ?? "", /unverified/);
+
+  await assert.rejects(runOp("create_draft", { to: ["rabbitfne@gmail.com"], subject: "Hello", text: "Hi Michael." }, ctx), /not a known correspondent/);
+  const added = (await runOp("add_contact", { email: "RabbitFNE@gmail.com", name: "Michael Wells", note: "dock" }, ctx)) as {
+    result: string;
+    contact: { email: string; badge?: string; verified: boolean };
+  };
+  assert.equal(added.result, "added");
+  assert.equal(added.contact.email, "rabbitfne@gmail.com");
+  assert.equal(added.contact.badge, "added by assistant");
+  assert.equal(added.contact.verified, false);
+  const draft = (await runOp("create_draft", { to: ["rabbitfne@gmail.com"], subject: "Hello", text: "Hi Michael." }, ctx)) as { draft: { id: string } };
+  assert.ok(draft.draft.id);
+  const again = (await runOp("add_contact", { email: "rabbitfne@gmail.com", name: "Other" }, ctx)) as { result: string; contact: { name?: string } };
+  assert.equal(again.result, "duplicate");
+  assert.equal(again.contact.name, "Michael Wells");
+  const removed = (await runOp("remove_contact", { email: "rabbitfne@gmail.com" }, ctx)) as { result: string };
+  assert.equal(removed.result, "removed");
+
+  await admin(app, "kill-switch", ["on"]);
+  await assert.rejects(runOp("add_contact", { email: "ada@elsewhere.example", name: "Ada" }, ctx), /Bot access is switched off/);
+  assert.equal(await app.store.getContact("ada@elsewhere.example"), null);
 });

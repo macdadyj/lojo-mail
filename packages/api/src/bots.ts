@@ -3,20 +3,25 @@ import {
   BOT_TOKEN_PREFIX,
   BotAdmin,
   botBackfillCandidates,
+  botNameOf,
   botScopes,
   checkBotToken,
   DEFAULT_CHAT_SEND_LIMITS,
+  hashBotToken,
   MailError,
   persistExpiredSendGrants,
+  sameHash,
   sendNewApprovalRequired,
   newId,
   readBotCopy,
   storeBotCopy,
   utcDay,
   type BotCheck,
+  type BotRegistry,
   type Mailbox,
 } from "@lojo/core";
-import type { Context, Hono, MiddlewareHandler } from "hono";
+import { type Context, type Hono, type MiddlewareHandler } from "hono";
+import { createMiddleware } from "hono/factory";
 import { hasScope, type Principal, type Scope } from "./auth.ts";
 
 /** Every bot principal's label starts with this; nothing else may. */
@@ -64,12 +69,77 @@ function refusalMessage(reason: Refusal): string {
   }
 }
 
+/** The bot name, only when the token hash matches that bot. A kill switch or revoke does not erase the match. A wrong secret does not count. */
+function attributedBot(registry: BotRegistry | null, token: string): string | undefined {
+  const name = botNameOf(token);
+  if (!name || !registry) return undefined;
+  const bot = registry.bots.find((item) => item.name === name);
+  if (!bot || !sameHash(bot.tokenHash, hashBotToken(token))) return undefined;
+  return `${BOT_LABEL_PREFIX}${bot.name}`;
+}
+
+export type BotPrincipal =
+  | { principal: Principal }
+  | { error: string; reason: Refusal; actor?: string };
+
 /** One registry read per request, so revoke, rotate and the kill switch apply to the very next call. */
-export async function botPrincipal(mailbox: Mailbox, authorization: string | undefined): Promise<{ principal: Principal } | { error: string }> {
+export async function botPrincipal(mailbox: Mailbox, authorization: string | undefined): Promise<BotPrincipal> {
+  const token = bearerOf(authorization);
   const registry = await persistExpiredSendGrants(mailbox.store, mailbox.currentTime());
-  const check = checkBotToken(registry, bearerOf(authorization));
-  if (!check.ok) return { error: refusalMessage(check.reason) };
+  const check = checkBotToken(registry, token);
+  if (!check.ok) {
+    const actor = attributedBot(registry, token);
+    return { error: refusalMessage(check.reason), reason: check.reason, ...(actor ? { actor } : {}) };
+  }
   return { principal: { kind: "token", label: `${BOT_LABEL_PREFIX}${check.bot.name}`, scopes: check.bot.scopes as Scope[] } };
+}
+
+/** `add_contact` and `remove_contact` only. Other routes are unchanged. */
+export function contactAttemptAction(method: string, path: string): "contact.add" | "contact.remove" | null {
+  if (method !== "POST") return null;
+  const bare = path.split("?")[0] ?? path;
+  if (bare === "/v1/bot/contacts") return "contact.add";
+  if (bare === "/v1/bot/contacts/remove") return "contact.remove";
+  return null;
+}
+
+/**
+ * A refused add_contact or remove_contact. `actor` is the caller's label when
+ * we know who it is (a matched bot token, a session, or an API token). An
+ * unidentified caller is unattributed. The detail never includes a credential.
+ */
+export async function auditRefusedContactAttempt(
+  mailbox: Mailbox,
+  method: string,
+  path: string,
+  reason: string,
+  actor: string | undefined,
+  email: string,
+): Promise<void> {
+  const action = contactAttemptAction(method, path);
+  if (!action) return;
+  const at = mailbox.currentTime();
+  const shown = visibleEmail(email) || "(unreadable)";
+  const identity = actor ? "" : " unattributed";
+  await mailbox.store.putAudit({
+    id: newId("aud"),
+    day: utcDay(at),
+    at: at.toISOString(),
+    action,
+    outcome: "refused",
+    detail: `email:${shown} reason:${reason}${identity}`.slice(0, 300),
+    ...(actor ? { actor } : {}),
+  });
+}
+
+function visibleEmail(value: string): string {
+  let out = "";
+  for (const char of value.trim().toLowerCase()) {
+    const code = char.charCodeAt(0);
+    if (code >= 32 && code < 127) out += char;
+    if (out.length >= 80) break;
+  }
+  return out;
 }
 
 /** One audit row per bot request: method, path (ids, never query strings or bodies) and status. */
@@ -99,6 +169,18 @@ function requireBot(c: Context<Env>): string {
   const principal = c.get("principal");
   if (!isBot(principal)) throw new MailError("This route is for bot credentials", "forbidden");
   return principal.label;
+}
+
+/** The email field of a JSON body, or empty. Does not log anything else in the body. */
+async function claimedEmail(c: Context<Env>): Promise<string> {
+  try {
+    const parsed: unknown = await c.req.json();
+    if (!parsed || typeof parsed !== "object" || !("email" in parsed)) return "";
+    const email = (parsed as { email: unknown }).email;
+    return typeof email === "string" ? email : "";
+  } catch {
+    return "";
+  }
 }
 
 function limitOf(value: string | undefined, fallback: number, max: number): number {
@@ -221,7 +303,11 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
     if (typeof input.draftId === "string" && input.draftId) {
       if (typeof input.contentHash !== "string") {
         const review = await mailbox.chatSendReview(input.draftId, true);
-        const blocks = mailbox.sendNewBlocks(await mailbox.getDraft(input.draftId).then((view) => view.draft));
+        const draft = await mailbox.getDraft(input.draftId).then((view) => view.draft);
+        const blocks = [
+          ...mailbox.sendNewBlocks(draft),
+          ...(approvalRequired ? [] : await mailbox.assistantSendWaiverBlocks(draft)),
+        ];
         return c.json({ ...review, recipientRefusals: [...review.recipientRefusals, ...blocks], sendable: review.sendable && blocks.length === 0, sent: false, approvalRequired, expiresAt });
       }
       return c.json(
@@ -238,6 +324,31 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
     const draft = await mailbox.composeBotSendNew(input);
     const review = await mailbox.chatSendReview(draft.id, true);
     return c.json({ ...review, sent: false, approvalRequired, expiresAt }, 201);
+  });
+  const needContactWrite = createMiddleware<Env>(async (c, next) => {
+    const principal = c.get("principal");
+    if (!hasScope(principal.scopes, "write")) {
+      await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, "scope", principal.label, await claimedEmail(c));
+      return c.json({ error: "forbidden", scope: "write" }, 403);
+    }
+    await next();
+  });
+  async function requireContactBot(c: Context<Env>): Promise<void> {
+    const principal = c.get("principal");
+    if (isBot(principal)) return;
+    await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, "not-bot", principal.label, await claimedEmail(c));
+    throw new MailError("This route is for bot credentials", "forbidden");
+  }
+  app.post("/v1/bot/contacts", needContactWrite, async (c) => {
+    await requireContactBot(c);
+    const input = await body<{ email: unknown; name: unknown; note: unknown }>(c);
+    const added = await mailbox.addAssistantContact({ email: input.email, name: input.name, note: input.note });
+    return c.json(added, added.result === "added" ? 201 : 200);
+  });
+  app.post("/v1/bot/contacts/remove", needContactWrite, async (c) => {
+    await requireContactBot(c);
+    const input = await body<{ email: unknown }>(c);
+    return c.json(await mailbox.removeAssistantContact(input.email));
   });
   app.post("/v1/bot/test-send", need("test-send"), async (c) => {
     const bot = requireBot(c);

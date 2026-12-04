@@ -268,8 +268,43 @@ export const ops: Op[] = [
     run: (args, ctx) => ctx.api.get(`/v1/drafts/${id(args.draftId)}${ctx.scopes.includes("body") ? "?text=1" : ""}`),
   }),
   op({
+    name: "list_contacts",
+    description:
+      "List contacts. source assistant and badge \"added by assistant\" means an assistant added it and it is unverified. source existing is one Jon already had. No OpenPGP keys.",
+    scopes: ["read"],
+    annotations: READ_ONLY,
+    schema: z.object({}),
+    run: (_args, ctx) => ctx.api.get("/v1/contacts"),
+  }),
+  op({
+    name: "add_contact",
+    description:
+      "Add a contact so you can draft to someone who is not one yet. Arguments: email (required), name, and an optional note. " +
+      "The address is stored unverified with source assistant, and with who added it and when. It does not send mail, and it does not change a contact Jon already had: a duplicate is returned as result duplicate. " +
+      "Sending still needs Jon's own approval (the draft approval queue, or a chat approval note). A waived send-new window cannot mail these contacts, and auto-replies will not either. " +
+      "Refuses role, no-reply, and bulk addresses (including contact, hello, help, team, office), Jon's domain and its subdomains, punycode labels, and lookalikes of any label (including lojo-engineering.com). Rate limited (default 10 an hour and 30 a day). Stopped when bot access is switched off. A refused call is still audited.",
+    scopes: ["write"],
+    annotations: CHANGES,
+    schema: z.object({
+      email: z.string().trim().min(3).max(254),
+      name: z.string().trim().max(120).optional(),
+      note: z.string().trim().max(200).optional(),
+    }),
+    run: (args, ctx) => ctx.api.post("/v1/bot/contacts", args),
+  }),
+  op({
+    name: "remove_contact",
+    description:
+      "Remove a contact an assistant added (undo add_contact). Refuses a contact Jon already had, and does not send mail. Stopped when bot access is switched off.",
+    scopes: ["write"],
+    annotations: SOFT_DELETES,
+    schema: z.object({ email: z.string().trim().min(3).max(254) }),
+    run: (args, ctx) => ctx.api.post("/v1/bot/contacts/remove", args),
+  }),
+  op({
     name: "create_draft",
-    description: "Create a draft to existing contacts or thread participants. It is not sent: Jon reviews and sends it himself.",
+    description:
+      "Create a draft to existing contacts, contacts you added with add_contact, or thread participants. It is not sent: Jon reviews and sends it himself. An assistant-added contact stays unverified until he does.",
     scopes: ["write"],
     annotations: CHANGES,
     schema: z.object({ to: emails.min(1), cc: emails.optional(), subject: z.string(), text: z.string(), threadId: z.string().optional(), inReplyTo: z.string().optional() }),

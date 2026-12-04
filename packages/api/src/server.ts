@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
+  assistantContactLimitsFromEnv,
   createEmbedder,
   createLlmClient,
   FsBlobStore,
@@ -75,6 +76,7 @@ const mailbox = new Mailbox({
   styleGuide,
   botCopies: true,
   auditActor: auditActorFromRequest,
+  assistantContactLimits: assistantContactLimitsFromEnv(process.env),
 });
 const app = createApp({
   mailbox,

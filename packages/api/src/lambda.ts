@@ -2,6 +2,7 @@ import { KMSClient } from "@aws-sdk/client-kms";
 import { S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import {
+  assistantContactLimitsFromEnv,
   clientSendLimitsFromEnv,
   createEmbedder,
   createLlmClient,
@@ -105,6 +106,7 @@ async function buildApp() {
     sender: SesSender.fromEnv(),
     autoSendEnabled: process.env.LOJO_AUTO_SEND === "on",
     clientSendLimits: clientSendLimitsFromEnv(process.env),
+    assistantContactLimits: assistantContactLimitsFromEnv(process.env),
     botCopies: true,
     auditActor: auditActorFromRequest,
     styleGuide: process.env.LOJO_STYLE_GUIDE ?? styleGuide,
