@@ -81,7 +81,8 @@ export function rulesRuntime(blobs: BlobStore, keys: KeyWrapper, autoSender: Mai
 /**
  * Applies the filing part of an outcome to a message that is about to be stored,
  * so it lands in its final folder in one write. Rules never hard delete: trash
- * keeps the message and stamps how long it must stay restorable.
+ * keeps the message and stamps how long it must stay restorable. A move to
+ * inbox, archive, or spam leaves unread as it was. markRead and trash mark it read.
  */
 export function fileByRules(message: StoredMessage, outcome: RuleOutcome, doc: RulesDocument, at: Date): StoredMessage {
   const labels = new Set([...message.labels, ...outcome.labels]);
@@ -95,7 +96,6 @@ export function fileByRules(message: StoredMessage, outcome: RuleOutcome, doc: R
     filed.keepUntil = new Date(at.getTime() + doc.trashRetentionDays * 86_400_000).toISOString();
   } else if (outcome.folder) {
     filed.folder = outcome.folder;
-    if (outcome.folder !== "inbox") filed.unread = false;
   }
   return filed;
 }

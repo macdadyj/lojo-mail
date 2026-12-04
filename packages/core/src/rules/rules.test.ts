@@ -63,6 +63,24 @@ test("label, move and mark-read rules file mail at delivery, in one write, and a
   assert.match((await audit(world, "rule.apply"))[0]?.detail ?? "", /rule:leases label,move,markRead/);
 });
 
+test("a move to archive or spam without markRead leaves inbound mail unread", async () => {
+  for (const folder of ["archive", "spam"] as const) {
+    const world = await withRules({}, [
+      {
+        id: "file-reports",
+        name: "File reports",
+        match: { subjectContains: ["lease"] },
+        actions: [{ type: "label", labels: ["tls-rpt"] }, { type: "move", folder }],
+      },
+    ]);
+    const { message } = await world.ingest(fixture("personal.eml"));
+    const stored = await world.store.getMessage(message.id);
+    assert.equal(stored?.folder, folder);
+    assert.equal(stored?.unread, true, folder);
+    assert.ok(stored?.labels.includes("tls-rpt"));
+  }
+});
+
 test("a trash rule never hard deletes: the message stays, is stamped with its retention window, and restores", async () => {
   const now = new Date(Date.now() - 2 * 86_400_000);
   now.setUTCMinutes(0, 0, 0);
@@ -72,6 +90,7 @@ test("a trash rule never hard deletes: the message stays, is stamped with its re
   const { message } = await world.ingest(fixture("newsletter.eml"));
   const trashed = await world.store.getMessage(message.id);
   assert.equal(trashed?.folder, "trash");
+  assert.equal(trashed?.unread, false);
   assert.equal(trashed?.trashedBy, "rule:bulk-trash");
   assert.equal(trashed?.keepUntil, new Date(now.getTime() + 14 * 86_400_000).toISOString());
   assert.ok(await world.blobs.get(message.bodyKey), "the sealed body is still there");
@@ -82,6 +101,36 @@ test("a trash rule never hard deletes: the message stays, is stamped with its re
   assert.equal(restored.trashedAt, undefined);
   assert.equal(restored.keepUntil, undefined);
   await assert.rejects(world.mailbox.move(message.id, "trash", "agent"), /Only a signed-in human/);
+});
+
+test("move to archive or spam keeps the read state, inbox does not change it, and trash marks read", async () => {
+  const world = await memoryWorld();
+  const { message } = await world.ingest(fixture("personal.eml"));
+  assert.equal(message.unread, true);
+
+  const archived = await world.mailbox.move(message.id, "archive");
+  assert.equal(archived.folder, "archive");
+  assert.equal(archived.unread, true);
+  const spam = await world.mailbox.move(message.id, "spam");
+  assert.equal(spam.folder, "spam");
+  assert.equal(spam.unread, true);
+
+  const stillUnread = await world.mailbox.move(message.id, "inbox");
+  assert.equal(stillUnread.folder, "inbox");
+  assert.equal(stillUnread.unread, true);
+
+  await world.mailbox.setUnread(message.id, false);
+  const readArchived = await world.mailbox.move(message.id, "archive");
+  assert.equal(readArchived.unread, false);
+  const readInbox = await world.mailbox.move(message.id, "inbox");
+  assert.equal(readInbox.folder, "inbox");
+  assert.equal(readInbox.unread, false);
+
+  const { message: fresh } = await world.ingest(fixture("newsletter.eml"));
+  assert.equal(fresh.unread, true);
+  const trashed = await world.mailbox.move(fresh.id, "trash", "human");
+  assert.equal(trashed.folder, "trash");
+  assert.equal(trashed.unread, false);
 });
 
 test("a reply rule defaults to a draft in the approval queue and sends nothing", async () => {
