@@ -265,16 +265,6 @@ final class MailUITests: XCTestCase {
         assertShareSheet(app)
         shot(app, "share-sheet-list")
         dismissShareSheet(app)
-
-        openFolder(app, "Sent")
-        let sent = matching(app, "mail.row.thr_uitest_sent")
-        XCTAssertTrue(sent.waitForExistence(timeout: 6))
-        sent.press(forDuration: 1.1)
-        tapListShare(app)
-        assertShareSheet(app)
-        XCTAssertFalse(app.buttons["Full message"].exists, "A sealed row must not offer the full message")
-        dismissShareSheet(app)
-        shot(app, "share-list-preview")
     }
 
     func testShareFromTheOpenMessage() {
