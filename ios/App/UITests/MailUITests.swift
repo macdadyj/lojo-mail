@@ -265,11 +265,7 @@ final class MailUITests: XCTestCase {
         shot(app, "share-sheet-list")
         dismissShareSheet(app)
 
-        app.swipeDown()
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 4))
-        search.tap()
-        search.typeText("Gate")
+        typeInMailboxSearch(app, "Gate")
         let found = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(found.waitForExistence(timeout: 4))
         found.press(forDuration: 1.1)
@@ -529,6 +525,61 @@ final class MailUITests: XCTestCase {
         if app.buttons["Approval queue"].waitForExistence(timeout: 2) {
             app.buttons["Approval queue"].tap()
         }
+    }
+
+    /// The searchable drawer can exist before it has keyboard focus. Typing then fails with
+    /// "Neither element nor any descendant has keyboard focus."
+    private func typeInMailboxSearch(_ app: XCUIApplication, _ text: String) {
+        if !mailboxSearchIsHittable(app) {
+            app.swipeDown()
+        }
+        let search = mailboxSearchField(app)
+        XCTAssertTrue(search.waitForExistence(timeout: 4), "Search field did not appear")
+        XCTAssertTrue(waitForSearchFocus(search), "Search field did not take keyboard focus")
+        focusedSearchTarget(search).typeText(text)
+    }
+
+    private func mailboxSearchField(_ app: XCUIApplication) -> XCUIElement {
+        let matches = app.searchFields.matching(NSPredicate(format: "label == %@", "Search all mail"))
+        for index in 0..<matches.count {
+            let element = matches.element(boundBy: index)
+            if element.isHittable { return element }
+        }
+        return matches.firstMatch
+    }
+
+    private func mailboxSearchIsHittable(_ app: XCUIApplication) -> Bool {
+        let matches = app.searchFields.matching(NSPredicate(format: "label == %@", "Search all mail"))
+        for index in 0..<matches.count {
+            if matches.element(boundBy: index).isHittable { return true }
+        }
+        return false
+    }
+
+    private func waitForSearchFocus(_ field: XCUIElement) -> Bool {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<3 {
+            if searchHasFocus(field) { return true }
+            if field.isHittable {
+                field.tap()
+            } else {
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: 3)
+        }
+        return searchHasFocus(field)
+    }
+
+    private func searchHasFocus(_ field: XCUIElement) -> Bool {
+        if field.hasKeyboardFocus { return true }
+        return field.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.exists
+    }
+
+    private func focusedSearchTarget(_ field: XCUIElement) -> XCUIElement {
+        if field.hasKeyboardFocus { return field }
+        let nested = field.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        if nested.exists { return nested }
+        return field
     }
 
     private func tapListShare(_ app: XCUIApplication) {
