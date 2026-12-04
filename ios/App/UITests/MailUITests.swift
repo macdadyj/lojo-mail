@@ -1,6 +1,7 @@
 import XCTest
 
 /// Walks every screen and the buttons Jon would tap. Does not turn on test mode and does not remove the key.
+@MainActor
 final class MailUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
