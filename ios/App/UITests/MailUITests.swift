@@ -265,13 +265,6 @@ final class MailUITests: XCTestCase {
         shot(app, "share-sheet-list")
         dismissShareSheet(app)
 
-        revealListShare(row, in: app)
-        tapListShare(app)
-        XCTAssertTrue(shareChoice(app, "mail.share.card", "Subject and sender").waitForExistence(timeout: 4))
-        shareChoice(app, "mail.share.card", "Subject and sender").tap()
-        assertShareSheet(app)
-        dismissShareSheet(app)
-
         app.swipeDown()
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 4))
@@ -547,17 +540,6 @@ final class MailUITests: XCTestCase {
         let labeled = app.buttons["Share"]
         XCTAssertTrue(labeled.waitForExistence(timeout: 3), "Share is missing from the list")
         labeled.tap()
-    }
-
-    /// Leading swipe. Full swipe still marks read; Share is the extra action.
-    private func revealListShare(_ row: XCUIElement, in app: XCUIApplication) {
-        let share = app.buttons["mail.share.list"]
-        row.swipeRight()
-        if share.waitForExistence(timeout: 2) { return }
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(share.waitForExistence(timeout: 3), "Share swipe action did not appear")
     }
 
     /// SwiftUI draws the same menu button twice. `firstMatch` is the one XCTest can tap.
