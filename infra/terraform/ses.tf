@@ -147,3 +147,39 @@ resource "aws_ses_receipt_rule" "store_extra" {
     aws_s3_bucket_notification.raw,
   ]
 }
+
+# TLS-RPT receiving address. One rule, two S3 actions: a durable copy under tlsrpt/
+# (never touched by the processor) and a copy under raw/ so the processor ingests it
+# into the mailbox. Recipient is one exact address.
+resource "aws_ses_receipt_rule" "tls_reports" {
+  count = var.receiving_stage == "live" && var.tls_rpt_address != "" ? 1 : 0
+
+  name          = "store-raw-tls-reports"
+  rule_set_name = aws_ses_receipt_rule_set.main.rule_set_name
+  recipients    = [var.tls_rpt_address]
+  enabled       = true
+  scan_enabled  = true
+  tls_policy    = "Require"
+  after         = aws_ses_receipt_rule.store_extra[split("@", var.tls_rpt_address)[1]].name
+
+  s3_action {
+    position          = 1
+    bucket_name       = aws_s3_bucket.mail.bucket
+    object_key_prefix = "tlsrpt/"
+  }
+
+  s3_action {
+    position          = 2
+    bucket_name       = aws_s3_bucket.mail.bucket
+    object_key_prefix = "raw/"
+  }
+
+  depends_on = [
+    aws_ses_receipt_rule.store_extra,
+    aws_kms_key.mail,
+    aws_s3_bucket_server_side_encryption_configuration.mail,
+    aws_s3_bucket_policy.mail,
+    aws_lambda_permission.s3_invoke,
+    aws_s3_bucket_notification.raw,
+  ]
+}

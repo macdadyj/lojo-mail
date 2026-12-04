@@ -381,3 +381,17 @@ To browse an imported mailbox instead, start the API with `LOJO_STORE_FILE=data/
 The processor does not filter by recipient, so mail to that address lands in the same mailbox. Mail starts flowing only when the domain's MX points at `10 inbound-smtp.us-east-1.amazonaws.com`. Existing DKIM (for example Tuta's `s1`/`s2._domainkey`) and SPF stay until sending through the old provider is retired.
 
 Rollback: remove the two variables and apply (destroys the rule and the domain identity), or `aws ses delete-receipt-rule --rule-set-name lojo-mail --rule-name store-raw-lojo-engineering` and `aws sesv2 delete-email-identity --email-identity lojo.engineering`. Point the MX back first if it was switched.
+
+## Receiving TLS reports
+
+`tls_rpt_address` (default empty) is the single address that receives SMTP TLS reports (RFC 8460), for example `tls-reports@lojo.engineering`. Empty creates no receipt rule and no `tlsrpt/` statement in the bucket policy, so an apply changes nothing. The address's domain must already be in `extra_receiving_domains`, and the rule is created only when `receiving_stage` is `live`. This stack does not publish the `_smtp._tls` TXT.
+
+The rule `store-raw-tls-reports` accepts that address only. It requires TLS, scans for spam and viruses, and is placed after that domain's `store-raw-<domain>` rule. It writes two copies into the mail bucket: `tlsrpt/` is durable and never ingested (no S3 notification on that prefix, and the processor role cannot read it), and `raw/` is ingested into the mailbox like any other message. The bucket policy allows SES `s3:PutObject` on `tlsrpt/*` with the same source-account and receipt-rule conditions as `raw/*`.
+
+Rollout, in this order:
+
+1. Apply with `tls_rpt_address` set. That adds the bucket-policy statement and the receipt rule together. Do not publish the TXT yet.
+2. Send a test message to that address. One object must remain under `tlsrpt/`. The `raw/` copy must show up in the mailbox and then leave `raw/`.
+3. Publish the `_smtp._tls` TXT only after that test. For a domain other than the primary, the record is outside this stack: add it in Route 53, in the lojo.engineering zone.
+
+Rollback: set `tls_rpt_address` back to empty and apply. The rule and the `AllowSesPutTlsrpt` statement are removed. Objects already under `tlsrpt/` stay in the bucket. Remove the TXT first if senders should stop reporting.

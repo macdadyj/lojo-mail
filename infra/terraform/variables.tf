@@ -468,3 +468,14 @@ variable "extra_receiving_addresses" {
     error_message = "extra_receiving_addresses must be lowercase email addresses."
   }
 }
+
+variable "tls_rpt_address" {
+  type        = string
+  description = "Address that receives SMTP TLS reports (RFC 8460), e.g. tls-reports@lojo.engineering. Empty disables the rule and the tlsrpt/ bucket-policy statement. The domain must be in extra_receiving_domains. This stack does not publish the _smtp._tls TXT."
+  default     = ""
+
+  validation {
+    condition     = var.tls_rpt_address == "" || can(regex("^[a-z0-9._+-]+@[a-z0-9.-]+\\.[a-z]{2,}$", var.tls_rpt_address))
+    error_message = "tls_rpt_address must be empty or a lowercase email address."
+  }
+}

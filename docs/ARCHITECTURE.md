@@ -97,6 +97,7 @@ DynamoDB (on-demand, SSE-KMS, point-in-time recovery, deletion protection) holds
 S3 holds:
 
 - `raw/{sesKey}` — original MIME written by SES. Deleted by the processor after ingest; lifecycle expires leftovers after `raw_retention_days` (7) and noncurrent versions after 1 day.
+- `tlsrpt/{sesKey}` — durable copy of an SMTP TLS report. Never ingested.
 - `objects/{id}.bin` — the envelope of the body (text, HTML, and the sensitive half of the AI annotation).
 - `objects/{id}/{attachmentId}.bin` — one envelope per attachment. DynamoDB keeps only the keys, so items stay small whatever the attachment size.
 - `ai-context/{id}.bin` — a KMS-sealed, truncated text copy of recent inbound mail for server-side AI. Expires after `ai_context_days` (30); `0` turns it off.
