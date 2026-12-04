@@ -223,6 +223,9 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(mailbox.contains("MessageShare.listIdentifier"))
         XCTAssertTrue(mailbox.contains("accessibilityAction(named: Text(MessageShare.title))"))
         XCTAssertTrue(mailbox.contains("startListShare"))
+        let searchResults = functionBody(mailbox, "searchResults")
+        XCTAssertTrue(searchResults.contains("startListShare"))
+        XCTAssertTrue(searchResults.contains("listShareButton"))
         let thread = try String(contentsOf: iosFile("App/Sources/LojoMail/Views/ThreadView.swift"), encoding: .utf8)
         XCTAssertTrue(thread.contains("MessageShare.toolbarIdentifier"))
         XCTAssertTrue(thread.contains("MessageShare.attachmentIdentifier"))
@@ -232,6 +235,24 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(model.contains("func shareBodySource"))
         XCTAssertTrue(model.contains(".notShown"))
         XCTAssertFalse(model.contains("print("))
+    }
+
+    private func functionBody(_ source: String, _ name: String) -> String {
+        guard let start = source.range(of: "func \(name)") else { return "" }
+        let after = source[start.upperBound...]
+        guard let open = after.range(of: "{") else { return "" }
+        var depth = 0
+        var index = open.lowerBound
+        while index < after.endIndex {
+            let character = after[index]
+            if character == "{" { depth += 1 }
+            if character == "}" {
+                depth -= 1
+                if depth == 0 { return String(after[open.lowerBound...index]) }
+            }
+            index = after.index(after: index)
+        }
+        return String(after[open.lowerBound...])
     }
 
     private func iosFile(_ relative: String) -> URL {
