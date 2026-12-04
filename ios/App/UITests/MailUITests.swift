@@ -564,24 +564,26 @@ final class MailUITests: XCTestCase {
             } else {
                 field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
-            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: Self.searchIsFocused, object: field)], timeout: 3)
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: searchIsFocused(), object: field)], timeout: 3)
         }
         return searchHasFocus(field)
     }
 
     private func searchHasFocus(_ field: XCUIElement) -> Bool {
-        if Self.searchIsFocused.evaluate(with: field) { return true }
-        return field.descendants(matching: .any).matching(Self.searchIsFocused).firstMatch.exists
+        if searchIsFocused().evaluate(with: field) { return true }
+        return field.descendants(matching: .any).matching(searchIsFocused()).firstMatch.exists
     }
 
     private func focusedSearchTarget(_ field: XCUIElement) -> XCUIElement {
-        if Self.searchIsFocused.evaluate(with: field) { return field }
-        let nested = field.descendants(matching: .any).matching(Self.searchIsFocused).firstMatch
+        if searchIsFocused().evaluate(with: field) { return field }
+        let nested = field.descendants(matching: .any).matching(searchIsFocused()).firstMatch
         if nested.exists { return nested }
         return field
     }
 
-    private static let searchIsFocused = NSPredicate(format: "hasKeyboardFocus == true")
+    private func searchIsFocused() -> NSPredicate {
+        NSPredicate(format: "hasKeyboardFocus == true")
+    }
 
     private func tapListShare(_ app: XCUIApplication) {
         let identified = app.buttons["mail.share.list"]
