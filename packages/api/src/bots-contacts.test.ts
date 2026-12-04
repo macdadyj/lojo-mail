@@ -48,7 +48,9 @@ test("add_contact is a bot operation: validate, dedupe, audit, and the kill swit
 
   const audit = (await app.store.listAudit(50)).filter((event) => event.action === "contact.add" || event.action === "contact.remove");
   assert.ok(audit.length >= 3);
-  assert.ok(audit.every((event) => event.actor === "bot:grok"));
+  const agentRefusal = audit.find((event) => event.actor === "agent:grok");
+  assert.match(agentRefusal?.detail ?? "", /reason:not-bot/);
+  assert.ok(audit.filter((event) => event !== agentRefusal).every((event) => event.actor === "bot:grok"));
   assert.ok(audit.some((event) => event.outcome === "added" && event.detail === "email:rabbitfne@gmail.com"));
   assert.ok(audit.some((event) => event.outcome === "blocked" && (event.detail ?? "").includes("noreply@gmail.com")));
   assert.equal(JSON.stringify(audit).includes(token), false);
@@ -181,4 +183,41 @@ test("revoked, bad, and unknown callers leave a contact audit row, attributed on
   assert.equal(dumped.includes(token), false);
   assert.equal(dumped.includes(fake), false);
   assert.equal(await app.store.getContact("revoked@gmail.com"), null);
+});
+
+test("a read-only bot, a non-bot token, and a human session are audited on both contact routes", async () => {
+  const app = await testApp();
+  const session = await app.login();
+  const created = await app.call("/v1/bots", { token: session, body: { name: "ro", scopes: ["read"] } });
+  assert.equal(created.status, 201, created.text);
+  const token = String(created.json.token);
+
+  const callers = [
+    { token, actor: "bot:ro", reason: "scope", add: "scope-add@gmail.com", remove: "scope-remove@gmail.com" },
+    { token: "agent-token", actor: "agent:grok", reason: "not-bot", add: "agent-add@gmail.com", remove: "agent-remove@gmail.com" },
+    { token: session, actor: "jon", reason: "not-bot", add: "human-add@gmail.com", remove: "human-remove@gmail.com" },
+  ];
+  for (const caller of callers) {
+    const add = await app.call("/v1/bot/contacts", { token: caller.token, body: { email: caller.add, name: "A" } });
+    assert.equal(add.status, 403, caller.actor);
+    const remove = await app.call("/v1/bot/contacts/remove", { token: caller.token, body: { email: caller.remove } });
+    assert.equal(remove.status, 403, caller.actor);
+  }
+
+  const rows = (await app.store.listAudit(40)).filter((event) => event.outcome === "refused");
+  for (const caller of callers) {
+    const added = rows.find((event) => (event.detail ?? "").includes(caller.add));
+    assert.equal(added?.action, "contact.add", caller.add);
+    assert.equal(added?.actor, caller.actor, caller.add);
+    assert.match(added?.detail ?? "", new RegExp(`reason:${caller.reason}`), caller.add);
+    const removed = rows.find((event) => (event.detail ?? "").includes(caller.remove));
+    assert.equal(removed?.action, "contact.remove", caller.remove);
+    assert.equal(removed?.actor, caller.actor, caller.remove);
+    assert.match(removed?.detail ?? "", new RegExp(`reason:${caller.reason}`), caller.remove);
+  }
+  const dumped = JSON.stringify(rows);
+  assert.equal(dumped.includes(token), false);
+  assert.equal(dumped.includes(session), false);
+  assert.equal(await app.store.getContact("scope-add@gmail.com"), null);
+  assert.equal(await app.store.getContact("human-add@gmail.com"), null);
 });

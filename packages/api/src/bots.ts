@@ -20,7 +20,8 @@ import {
   type BotRegistry,
   type Mailbox,
 } from "@lojo/core";
-import type { Context, Hono, MiddlewareHandler } from "hono";
+import { type Context, type Hono, type MiddlewareHandler } from "hono";
+import { createMiddleware } from "hono/factory";
 import { hasScope, type Principal, type Scope } from "./auth.ts";
 
 /** Every bot principal's label starts with this; nothing else may. */
@@ -103,8 +104,9 @@ export function contactAttemptAction(method: string, path: string): "contact.add
 }
 
 /**
- * A contact add or remove that died in authentication. `actor` is set only when
- * the token hash matches a bot. Otherwise the row is unattributed and carries no secret.
+ * A refused add_contact or remove_contact. `actor` is the caller's label when
+ * we know who it is (a matched bot token, a session, or an API token). An
+ * unidentified caller is unattributed. The detail never includes a credential.
  */
 export async function auditRefusedContactAttempt(
   mailbox: Mailbox,
@@ -167,6 +169,18 @@ function requireBot(c: Context<Env>): string {
   const principal = c.get("principal");
   if (!isBot(principal)) throw new MailError("This route is for bot credentials", "forbidden");
   return principal.label;
+}
+
+/** The email field of a JSON body, or empty. Does not log anything else in the body. */
+async function claimedEmail(c: Context<Env>): Promise<string> {
+  try {
+    const parsed: unknown = await c.req.json();
+    if (!parsed || typeof parsed !== "object" || !("email" in parsed)) return "";
+    const email = (parsed as { email: unknown }).email;
+    return typeof email === "string" ? email : "";
+  } catch {
+    return "";
+  }
 }
 
 function limitOf(value: string | undefined, fallback: number, max: number): number {
@@ -311,14 +325,28 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
     const review = await mailbox.chatSendReview(draft.id, true);
     return c.json({ ...review, sent: false, approvalRequired, expiresAt }, 201);
   });
-  app.post("/v1/bot/contacts", need("write"), async (c) => {
-    requireBot(c);
+  const needContactWrite = createMiddleware<Env>(async (c, next) => {
+    const principal = c.get("principal");
+    if (!hasScope(principal.scopes, "write")) {
+      await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, "scope", principal.label, await claimedEmail(c));
+      return c.json({ error: "forbidden", scope: "write" }, 403);
+    }
+    await next();
+  });
+  async function requireContactBot(c: Context<Env>): Promise<void> {
+    const principal = c.get("principal");
+    if (isBot(principal)) return;
+    await auditRefusedContactAttempt(mailbox, c.req.method, c.req.path, "not-bot", principal.label, await claimedEmail(c));
+    throw new MailError("This route is for bot credentials", "forbidden");
+  }
+  app.post("/v1/bot/contacts", needContactWrite, async (c) => {
+    await requireContactBot(c);
     const input = await body<{ email: unknown; name: unknown; note: unknown }>(c);
     const added = await mailbox.addAssistantContact({ email: input.email, name: input.name, note: input.note });
     return c.json(added, added.result === "added" ? 201 : 200);
   });
-  app.post("/v1/bot/contacts/remove", need("write"), async (c) => {
-    requireBot(c);
+  app.post("/v1/bot/contacts/remove", needContactWrite, async (c) => {
+    await requireContactBot(c);
     const input = await body<{ email: unknown }>(c);
     return c.json(await mailbox.removeAssistantContact(input.email));
   });
