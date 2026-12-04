@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MockLlm } from "../ai/providers.ts";
+import { memoryWorld } from "../testing.ts";
 import { evaluateRules } from "../rules/match.ts";
 import { emptyRules } from "../rules/validate.ts";
 import type { RulesDocument } from "../rules/types.ts";
 import { heuristicProposals, parseSiModelOutput, sanitizeActions, type SiMailRef } from "./parse.ts";
 import { replySystem } from "./prompt.ts";
-import { siReplyPrompt } from "./run.ts";
+import { SI_FILTER_BATCH, SI_FILTER_CALL_TIMEOUT_MS, SI_FILTER_CONCURRENCY, SI_FILTER_LIMIT, siReplyPrompt } from "./run.ts";
 
 const message: SiMailRef = {
   id: "msg_1",
@@ -112,4 +114,128 @@ test("the SI kill switch skips SI rules and leaves other rules running", () => {
     hit.hits.map((item) => item.ruleId),
     ["keep"],
   );
+});
+
+function rawMessage(index: number, subject = `n${index}`, bulk = false): string {
+  const lines = [
+    `From: sender${index}@example.com`,
+    "To: lojo@cyberphysical.us",
+    `Subject: ${subject}`,
+    `Message-ID: <n${index}-${subject.replace(/\s/g, "-")}@example.com>`,
+    `Date: Tue, 01 Dec 2026 12:${String(index).padStart(2, "0")}:00 +0000`,
+  ];
+  if (bulk) lines.push("Precedence: bulk", "List-Unsubscribe: <mailto:unsub@example.com>");
+  lines.push("MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", "", `body ${index} ${subject}`, "");
+  return lines.join("\r\n");
+}
+
+function messageIdsIn(user: string): string[] {
+  return [...user.matchAll(/messageId: (\S+)/g)].map((match) => match[1] ?? "");
+}
+
+test("a full filter's model budget stays under the API gateway limit", () => {
+  const batches = Math.ceil(SI_FILTER_LIMIT / SI_FILTER_BATCH);
+  const waves = Math.ceil(batches / SI_FILTER_CONCURRENCY);
+  assert.equal(SI_FILTER_LIMIT, 25);
+  assert.ok(SI_FILTER_BATCH < SI_FILTER_LIMIT);
+  assert.ok(waves * SI_FILTER_CALL_TIMEOUT_MS <= 25_000, `${waves} waves of ${SI_FILTER_CALL_TIMEOUT_MS}ms exceed 25s`);
+  assert.ok(SI_FILTER_CALL_TIMEOUT_MS < 30_000);
+});
+
+test("filter keeps the newest ids the caller listed and batches the model", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const llm = new MockLlm(async (request) => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    inFlight -= 1;
+    const ids = messageIdsIn(request.user);
+    return {
+      text: JSON.stringify({ items: ids.map((id) => ({ messageId: id, reason: "leave", actions: [], saveRule: false })) }),
+      inputTokens: 3,
+      outputTokens: 3,
+    };
+  });
+  const world = await memoryWorld({ llm });
+  const ids: string[] = [];
+  for (let index = 0; index < 30; index += 1) {
+    const ingested = await world.ingest(rawMessage(index), { deliveryId: `raw/cap-${index}` }, null);
+    ids.push(ingested.message.id);
+  }
+  const newestFirst = [...ids].reverse();
+  const started = Date.now();
+  const result = await world.mailbox.siPropose({ messageIds: newestFirst });
+  const elapsed = Date.now() - started;
+  assert.equal(result.truncated, true);
+  assert.equal(result.total, 30);
+  assert.equal(result.proposals.length, SI_FILTER_LIMIT);
+  assert.deepEqual(
+    result.proposals.map((proposal) => proposal.messageId),
+    newestFirst.slice(0, SI_FILTER_LIMIT),
+  );
+  assert.equal(llm.calls.length, Math.ceil(SI_FILTER_LIMIT / SI_FILTER_BATCH));
+  for (const call of llm.calls) {
+    const batch = messageIdsIn(call.user);
+    assert.ok(batch.length > 0 && batch.length <= SI_FILTER_BATCH);
+    assert.equal(call.timeoutMs, SI_FILTER_CALL_TIMEOUT_MS);
+    assert.ok(call.maxTokens <= 120 * SI_FILTER_BATCH);
+  }
+  assert.ok(maxInFlight > 1, "batches run together");
+  assert.ok(elapsed < 2_000, `batched filter took ${elapsed}ms`);
+});
+
+test("a folder with more than the cap reports truncation and keeps the newest", async () => {
+  const world = await memoryWorld({ llm: null });
+  for (let index = 0; index < SI_FILTER_LIMIT + 1; index += 1) {
+    await world.ingest(rawMessage(index), { deliveryId: `raw/folder-${index}` }, null);
+  }
+  const result = await world.mailbox.siPropose({ folder: "inbox" });
+  assert.equal(result.truncated, true);
+  assert.equal(result.total, SI_FILTER_LIMIT + 1);
+  assert.equal(result.proposals.length, SI_FILTER_LIMIT);
+  assert.equal(
+    result.proposals.some((proposal) => proposal.subject === "n0"),
+    false,
+  );
+  assert.equal(
+    result.proposals.some((proposal) => proposal.subject === `n${SI_FILTER_LIMIT}`),
+    true,
+  );
+});
+
+test("a timed-out filter batch still returns the other batches", async () => {
+  const llm = new MockLlm((request) => {
+    if (request.user.includes("Subject: slow")) throw new Error("SI filter model timed out");
+    const ids = messageIdsIn(request.user);
+    return {
+      text: JSON.stringify({
+        items: ids.map((id) => ({ messageId: id, reason: "model", actions: [{ type: "trash" }], saveRule: false })),
+      }),
+      inputTokens: 1,
+      outputTokens: 1,
+    };
+  });
+  const world = await memoryWorld({ llm });
+  const slow: string[] = [];
+  const fast: string[] = [];
+  for (let index = 0; index < SI_FILTER_BATCH; index += 1) {
+    const ingested = await world.ingest(rawMessage(index, "slow notes", true), { deliveryId: `raw/slow-${index}` }, null);
+    slow.push(ingested.message.id);
+  }
+  for (let index = SI_FILTER_BATCH; index < SI_FILTER_BATCH * 2; index += 1) {
+    const ingested = await world.ingest(rawMessage(index, "fast note"), { deliveryId: `raw/fast-${index}` }, null);
+    fast.push(ingested.message.id);
+  }
+  const result = await world.mailbox.siPropose({ messageIds: [...slow, ...fast] });
+  assert.equal(result.truncated, false);
+  assert.equal(result.total, SI_FILTER_BATCH * 2);
+  assert.equal(result.proposals.length, SI_FILTER_BATCH * 2);
+  const slowRows = result.proposals.filter((proposal) => slow.includes(proposal.messageId));
+  const fastRows = result.proposals.filter((proposal) => fast.includes(proposal.messageId));
+  assert.ok(slowRows.every((proposal) => proposal.actions.some((action) => action.type === "label")));
+  assert.ok(slowRows.every((proposal) => proposal.actions.every((action) => action.type !== "trash")));
+  assert.ok(fastRows.every((proposal) => proposal.actions.some((action) => action.type === "trash")));
+  const audit = await world.store.listAudit();
+  assert.ok(audit.some((event) => event.action === "si.filter" && event.outcome === "bad_output"));
 });

@@ -56,12 +56,69 @@ final class SiUITests: XCTestCase {
         XCTAssertEqual(SiLabels.title("work"), "Work")
     }
 
+    func testToolbarFilterWithMoreThanTwentyFiveMessagesSendsAtMostTwentyFiveIds() throws {
+        let messages = try (0..<40).map { index in try sampleMessage(index) }
+        let texts = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, "body \($0.id)") })
+        let sent = SiToolbarFilter.request(messages: messages, texts: texts)
+        let reversed = SiToolbarFilter.request(messages: Array(messages.reversed()), texts: texts)
+        XCTAssertEqual(sent.messageIds, reversed.messageIds)
+        XCTAssertLessThanOrEqual(sent.messageIds.count, SiToolbarFilter.limit)
+        XCTAssertEqual(sent.messageIds.count, 25)
+        XCTAssertEqual(sent.messageIds, (15...39).reversed().map { String(format: "m%02d", $0) })
+        XCTAssertEqual(sent.texts.count, 25)
+        XCTAssertEqual(Set(sent.texts.keys), Set(sent.messageIds))
+        XCTAssertFalse(sent.messageIds.contains("m00"))
+        XCTAssertFalse(sent.texts.keys.contains("m14"))
+        XCTAssertTrue(sent.truncated)
+        XCTAssertEqual(sent.note, "SI looked at the newest 25.")
+        XCTAssertEqual(sent.note, SiToolbarFilter.lookedAtNote)
+
+        let selectedMessages = try (0..<30).map { index in try sampleMessage(index) }
+        let selected = SiToolbarFilter.request(messages: selectedMessages, texts: texts)
+        XCTAssertEqual(selected.messageIds.count, 25)
+        XCTAssertEqual(selected.messageIds.first, "m29")
+        XCTAssertEqual(selected.messageIds.last, "m05")
+        XCTAssertEqual(selected.texts.count, 25)
+        XCTAssertEqual(selected.note, SiToolbarFilter.lookedAtNote)
+
+        let few = SiToolbarFilter.request(messages: Array(messages.prefix(4)), texts: texts)
+        XCTAssertEqual(few.messageIds.count, 4)
+        XCTAssertEqual(few.texts.count, 4)
+        XCTAssertFalse(few.truncated)
+        XCTAssertNil(few.note)
+
+        let view = try String(contentsOf: mailboxView(), encoding: .utf8)
+        XCTAssertTrue(view.contains("SiToolbarFilter.request"))
+        XCTAssertTrue(view.contains("openFilter(selectedOnly:"))
+        XCTAssertTrue(view.contains("accessibilityIdentifier(\"si.filter\")"))
+        XCTAssertTrue(view.contains("capped: payload.truncated"))
+        let filterButton = view.range(of: "private var filterButton")
+        let moreMenu = view.range(of: "private var moreMenu")
+        if let filterButton, let moreMenu {
+            XCTAssertLessThan(filterButton.lowerBound, moreMenu.lowerBound)
+            let between = view[filterButton.lowerBound..<moreMenu.lowerBound]
+            XCTAssertTrue(between.contains("SiEntry.icon"))
+            XCTAssertTrue(between.contains("openFilter(selectedOnly: selecting && !selectedThreads.isEmpty)"))
+        } else {
+            XCTFail("toolbar Filter with SI button is missing")
+        }
+    }
+
     func testDecodesAFilterResultAndABlock() throws {
         let filter = try JSONDecoder().decode(SiFilterResult.self, from: Data(#"""
         {"killSwitch":false,"proposals":[{"messageId":"m","from":"news@northwind.example","domain":"northwind.example","subject":"Notes","reason":"Newsletter","actions":[{"type":"label","labels":["newsletters"]}],"saveRule":true}]}
         """#.utf8))
         XCTAssertEqual(filter.proposals.first?.actions.first?.labels, ["newsletters"])
         XCTAssertTrue(filter.proposals.first?.saveRule ?? false)
+        XCTAssertNil(filter.truncated)
+        XCTAssertNil(filter.total)
+        XCTAssertFalse(SiFilterScreen(result: filter).truncated)
+        let capped = try JSONDecoder().decode(SiFilterResult.self, from: Data(#"""
+        {"killSwitch":false,"truncated":true,"total":40,"proposals":[]}
+        """#.utf8))
+        XCTAssertEqual(capped.truncated, true)
+        XCTAssertEqual(capped.total, 40)
+        XCTAssertTrue(SiFilterScreen(result: capped).truncated)
         let page = try JSONDecoder().decode(SiBlockedPage.self, from: Data(#"""
         {"blocked":[{"ruleId":"si-block-sender-news","kind":"sender","value":"news@northwind.example","name":"SI block"}],"changeId":"sic_1"}
         """#.utf8))
@@ -135,5 +192,23 @@ final class SiUITests: XCTestCase {
 
     private func proposal(_ id: String, actions: [SiAction], saveRule: Bool) -> SiProposal {
         SiProposal(messageId: id, from: "news@northwind.example", domain: "northwind.example", subject: "Notes", reason: "Newsletter", actions: actions, saveRule: saveRule)
+    }
+
+    private func sampleMessage(_ index: Int) throws -> Message {
+        let minute = String(format: "%02d", index)
+        let id = String(format: "m%02d", index)
+        let json = """
+        {"id":"\(id)","threadId":"t\(index)","folder":"inbox","origin":"inbound","from":{"email":"a@example.com"},"to":[],"subject":"S \(index)","date":"2026-12-01T12:\(minute):00Z","unread":true,"labels":[],"attachments":[],"locked":false,"text":"body \(id)"}
+        """
+        return try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+    }
+
+    private func mailboxView() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App/Sources/LojoMail/Views/MailboxView.swift")
     }
 }

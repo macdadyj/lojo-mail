@@ -26,6 +26,14 @@ import type { SiAction, SiApplyResult, SiBlock, SiChange, SiFilterResult, SiLedg
 /** Sealed with the rules purpose, under the rules prefix, so the API role can write it without a new grant. */
 export const SI_LEDGER_KEY = "rules/si-ledger.bin";
 export const SI_FILTER_LIMIT = 25;
+/**
+ * Messages per model call. One call for all 25 ran about 24s, and the API
+ * Lambda stops at 30s. Smaller calls run together.
+ */
+export const SI_FILTER_BATCH = 5;
+/** One model call. Parallel batches share this, so a full filter stays under about 25s. */
+export const SI_FILTER_CALL_TIMEOUT_MS = 12_000;
+export const SI_FILTER_CONCURRENCY = 5;
 const LEDGER_CAP = 20;
 
 export interface SiHost {
@@ -76,27 +84,69 @@ function textsOf(input: unknown): Map<string, string> {
   return out;
 }
 
-async function resolveMessages(host: SiHost, input: unknown): Promise<StoredMessage[]> {
+interface ResolvedMessages {
+  messages: StoredMessage[];
+  truncated: boolean;
+  total: number;
+}
+
+/** Non-empty id lists only. Callers put the newest ids first; the rest are not loaded. */
+function messageIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const ids: string[] = [];
+  for (const id of value) {
+    if (typeof id !== "string" || !id) throw new MailError("messageIds must be strings", "invalid");
+    ids.push(id);
+  }
+  return ids;
+}
+
+async function resolveMessages(host: SiHost, input: unknown): Promise<ResolvedMessages> {
   if (!input || typeof input !== "object") throw new MailError("Send messageIds or a folder", "invalid");
   const body = input as { messageIds?: unknown; folder?: unknown };
-  if (Array.isArray(body.messageIds) && body.messageIds.length > 0) {
-    if (body.messageIds.length > SI_FILTER_LIMIT) throw new MailError(`SI filters at most ${SI_FILTER_LIMIT} messages at once`, "invalid");
+  const ids = messageIdList(body.messageIds);
+  if (ids) {
     const messages: StoredMessage[] = [];
-    for (const id of body.messageIds) {
-      if (typeof id !== "string" || !id) throw new MailError("messageIds must be strings", "invalid");
+    for (const id of ids.slice(0, SI_FILTER_LIMIT)) {
       const message = await host.store.getMessage(id);
       if (!message) throw new MailError(`No message ${id}`, "not_found");
       if (message.folder === "drafts") continue;
       messages.push(message);
     }
-    return messages;
+    return { messages, truncated: ids.length > SI_FILTER_LIMIT, total: ids.length };
   }
   const folder = body.folder === undefined ? "inbox" : body.folder;
   if (folder !== "inbox" && folder !== "archive" && folder !== "spam" && folder !== "trash" && folder !== "sent") {
     throw new MailError("folder must be inbox, archive, spam, trash, or sent", "invalid");
   }
-  const listed = await host.store.listMessages({ folder, limit: SI_FILTER_LIMIT });
-  return listed.filter((message) => message.folder !== "drafts").slice(0, SI_FILTER_LIMIT);
+  const listed = await host.store.listMessages({ folder, limit: SI_FILTER_LIMIT + 1 });
+  const eligible = listed.filter((message) => message.folder !== "drafts");
+  const messages = eligible.slice(0, SI_FILTER_LIMIT);
+  return { messages, truncated: eligible.length > messages.length, total: eligible.length };
+}
+
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+async function mapPool<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  async function worker(): Promise<void> {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      const item = items[index];
+      if (item === undefined) return;
+      results[index] = await run(item);
+    }
+  }
+  const workers = Math.min(Math.max(limit, 1), items.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
 }
 
 function refsFor(messages: readonly StoredMessage[], texts: Map<string, string>): SiMailRef[] {
@@ -106,25 +156,37 @@ function refsFor(messages: readonly StoredMessage[], texts: Map<string, string>)
 /** Proposes filing actions. It does not change mail. */
 export async function proposeSiFilter(host: SiHost, input: unknown): Promise<SiFilterResult> {
   const doc = await host.getRules();
-  const messages = await resolveMessages(host, input);
-  const refs = refsFor(messages, textsOf(input));
-  if (refs.length === 0) return { killSwitch: doc.siKillSwitch === true, proposals: [] };
+  const resolved = await resolveMessages(host, input);
+  const refs = refsFor(resolved.messages, textsOf(input));
+  const base = { killSwitch: doc.siKillSwitch === true, truncated: resolved.truncated, total: resolved.total };
+  if (refs.length === 0) return { ...base, proposals: [] };
   const llm = host.llm;
-  if (!llm) return { killSwitch: doc.siKillSwitch === true, proposals: heuristicProposals(refs) };
+  if (!llm) return { ...base, proposals: heuristicProposals(refs) };
   await requireBudget(host);
-  const user = filterUser(refs);
-  try {
-    const completion = await llm.complete({ system: FILTER_SYSTEM, user, maxTokens: 1200, temperature: 0 });
-    await host.store.addBudget(utcDay(host.now()), completion.inputTokens + completion.outputTokens);
-    const proposals = parseSiModelOutput(completion.text, refs);
-    await host.audit("si.filter", "ok", { detail: `messages:${refs.length}` });
-    return { killSwitch: doc.siKillSwitch === true, proposals };
-  } catch (error) {
-    if (error instanceof MailError && error.code === "budget") throw error;
-    const detail = (error instanceof Error ? error.message : "model call failed").slice(0, 200);
-    await host.audit("si.filter", "bad_output", { detail });
-    return { killSwitch: doc.siKillSwitch === true, proposals: heuristicProposals(refs) };
-  }
+  const batches = chunks(refs, SI_FILTER_BATCH);
+  let failed = 0;
+  let detail = "";
+  const groups = await mapPool(batches, SI_FILTER_CONCURRENCY, async (batch) => {
+    try {
+      const completion = await llm.complete({
+        system: FILTER_SYSTEM,
+        user: filterUser(batch),
+        maxTokens: Math.min(1200, 120 * batch.length),
+        temperature: 0,
+        timeoutMs: SI_FILTER_CALL_TIMEOUT_MS,
+      });
+      await host.store.addBudget(utcDay(host.now()), completion.inputTokens + completion.outputTokens);
+      return parseSiModelOutput(completion.text, batch);
+    } catch (error) {
+      if (error instanceof MailError && error.code === "budget") throw error;
+      failed += 1;
+      if (!detail) detail = (error instanceof Error ? error.message : "model call failed").slice(0, 200);
+      return heuristicProposals(batch);
+    }
+  });
+  if (failed > 0) await host.audit("si.filter", "bad_output", { detail: detail || `batches:${failed}` });
+  else await host.audit("si.filter", "ok", { detail: `messages:${refs.length} batches:${batches.length}` });
+  return { ...base, proposals: groups.flat() };
 }
 
 function filingFolder(actions: readonly SiAction[]): "trash" | "spam" | null {

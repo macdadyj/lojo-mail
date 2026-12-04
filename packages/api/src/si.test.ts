@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MockLlm } from "@lojo/core";
+import { MockLlm, SI_FILTER_LIMIT } from "@lojo/core";
 import { fixture } from "@lojo/core/testing";
 import { testApp } from "./test-app.ts";
 
@@ -57,6 +57,8 @@ test("filter proposes, apply moves to recoverable Trash, and undo puts it back",
     body: { messageIds: [personal.message.id], texts: { [personal.message.id]: "Lease renewal by Friday" } },
   });
   assert.equal(proposed.status, 200);
+  assert.equal(proposed.json.truncated, false);
+  assert.equal(proposed.json.total, 1);
   const proposals = proposed.json.proposals as Array<{ messageId: string; actions: Array<{ type: string }> }>;
   assert.equal(proposals[0]?.actions[0]?.type, "trash");
   assert.equal(JSON.stringify(proposals).includes("delete"), false);
@@ -157,4 +159,52 @@ test("reply with SI writes a draft and does not send", async () => {
   assert.match(call.system, /Do not send/);
   assert.match(call.system, /say yes, propose Tuesday/);
   assert.equal((await app.call(`/v1/drafts/${(res.json.draft as { id: string }).id}/approve-and-send`, { token: session, body: { approvalToken: "apv_nope" } })).status, 403);
+});
+
+function rawMessage(index: number): string {
+  return [
+    `From: sender${index}@example.com`,
+    "To: lojo@cyberphysical.us",
+    `Subject: n${index}`,
+    `Message-ID: <cap-${index}@example.com>`,
+    `Date: Tue, 01 Dec 2026 12:${String(index).padStart(2, "0")}:00 +0000`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    `body ${index}`,
+    "",
+  ].join("\r\n");
+}
+
+test("POST /v1/si/filter truncates more than 25 ids instead of returning 400", async () => {
+  const app = await testApp({ llm: null });
+  const session = await app.login();
+  const ids: string[] = [];
+  for (let index = 0; index < 30; index += 1) {
+    const ingested = await app.ingest(rawMessage(index));
+    ids.push(ingested.message.id);
+  }
+  const newestFirst = [...ids].reverse();
+  const filtered = await app.call("/v1/si/filter", { token: session, body: { messageIds: newestFirst } });
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.json.truncated, true);
+  assert.equal(filtered.json.total, 30);
+  const proposals = filtered.json.proposals as Array<{ messageId: string }>;
+  assert.equal(proposals.length, SI_FILTER_LIMIT);
+  assert.deepEqual(
+    proposals.map((proposal) => proposal.messageId),
+    newestFirst.slice(0, SI_FILTER_LIMIT),
+  );
+  assert.notEqual(filtered.json.code, "invalid");
+
+  const bad = await app.call("/v1/si/filter", { token: session, body: { messageIds: ["msg_ok", 4] } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "invalid");
+
+  const tooMany = Array.from({ length: SI_FILTER_LIMIT + 1 }, (_, index) => ({
+    messageId: `m${index}`,
+    actions: [{ type: "trash" }],
+    saveRule: false,
+  }));
+  assert.equal((await app.call("/v1/si/filter/apply", { token: session, body: { items: tooMany } })).status, 400);
 });

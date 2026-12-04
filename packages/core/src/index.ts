@@ -205,3 +205,4 @@ export type {
   Verdicts,
 } from "./types.ts";
 export { FOLDERS } from "./types.ts";
+export { SI_FILTER_BATCH, SI_FILTER_CALL_TIMEOUT_MS, SI_FILTER_CONCURRENCY, SI_FILTER_LIMIT } from "./si/run.ts";

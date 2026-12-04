@@ -3,8 +3,14 @@ import { assertNever } from "../errors.ts";
 import type { LojoConfig } from "../types.ts";
 import { googleEndpointFor } from "./google-endpoint.ts";
 import { googleHeaders, googleModelUrl, type GoogleEndpoint } from "./google-auth.ts";
-import { estimateTokens, postJsonOrThrow, trimSlash, type FetchLike } from "./http.ts";
+import { abortAfter, estimateTokens, postJsonOrThrow, trimSlash, type FetchLike } from "./http.ts";
 import type { LlmClient, LlmCompletion, LlmRequest, ProviderSecrets } from "./types.ts";
+
+/** A per-call timeout wins over the client's configured one. */
+function providerTimeout(request: LlmRequest, configured?: number): { timeoutMs?: number } {
+  const timeoutMs = request.timeoutMs ?? configured;
+  return timeoutMs === undefined ? {} : { timeoutMs };
+}
 
 export class MockLlm implements LlmClient {
   readonly name = "mock";
@@ -99,7 +105,7 @@ export class OpenAiCompatibleLlm implements LlmClient {
       {
         headers: this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}` } : {},
         ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
-        ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
+        ...providerTimeout(request, this.opts.timeoutMs),
       },
     );
     const text = payload.choices?.[0]?.message?.content ?? "";
@@ -141,7 +147,7 @@ export class OllamaLlm implements LlmClient {
       },
       {
         ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
-        ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
+        ...providerTimeout(request, this.opts.timeoutMs),
       },
     );
     const text = payload.message?.content ?? "";
@@ -167,14 +173,17 @@ export class BedrockLlm implements LlmClient {
   }
 
   async complete(request: LlmRequest): Promise<LlmCompletion> {
-    const output = await this.client.send(
-      new ConverseCommand({
-        modelId: this.opts.modelId,
-        system: [{ text: request.system }],
-        messages: [{ role: "user", content: [{ text: request.user }] }],
-        inferenceConfig: { maxTokens: request.maxTokens, temperature: request.temperature ?? 0.2 },
-      }),
-    );
+    const command = new ConverseCommand({
+      modelId: this.opts.modelId,
+      system: [{ text: request.system }],
+      messages: [{ role: "user", content: [{ text: request.user }] }],
+      inferenceConfig: { maxTokens: request.maxTokens, temperature: request.temperature ?? 0.2 },
+    });
+    const timeout = request.timeoutMs ? abortAfter(request.timeoutMs) : null;
+    const output = await (timeout
+      ? this.client.send(command, { abortSignal: timeout.signal })
+      : this.client.send(command)
+    ).finally(() => timeout?.cancel());
     const blocks = output.output?.message?.content ?? [];
     const text = blocks
       .map((block) => (block && "text" in block && typeof block.text === "string" ? block.text : ""))
@@ -216,7 +225,7 @@ export class GeminiLlm implements LlmClient {
       {
         headers: await googleHeaders(this.opts.endpoint),
         ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
-        ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
+        ...providerTimeout(request, this.opts.timeoutMs),
       },
     );
     const text = (payload.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join("");

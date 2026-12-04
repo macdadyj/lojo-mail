@@ -362,12 +362,12 @@ struct MailboxView: View {
     private func openFilter(selectedOnly: Bool) {
         let conversations = selectedOnly ? visible.filter { selectedThreads.contains($0.id) } : visible
         let messages = conversations.flatMap(\.messages)
-        let ids = messages.map(\.id)
-        if ids.isEmpty && !selectedOnly {
+        if messages.isEmpty && !selectedOnly {
             siFilter = SiFilterRequest(messageIds: [], folder: folder.rawValue, texts: [:])
-        } else {
-            siFilter = SiFilterRequest(messageIds: ids, folder: nil, texts: model.siTexts(for: messages))
+            return
         }
+        let payload = SiToolbarFilter.request(messages: messages, texts: model.siTexts(for: messages))
+        siFilter = SiFilterRequest(messageIds: payload.messageIds, folder: nil, texts: payload.texts, capped: payload.truncated)
     }
 
     @ViewBuilder

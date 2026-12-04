@@ -31,6 +31,13 @@ export interface SiProposal {
 export interface SiFilterResult {
   killSwitch: boolean;
   proposals: SiProposal[];
+  /** True when more messages were offered than the filter cap. */
+  truncated: boolean;
+  /**
+   * How many messages were offered before the cap. An id list counts every id.
+   * A folder counts what the store returned, at most one past the cap.
+   */
+  total: number;
 }
 
 export interface SiApplyItem {

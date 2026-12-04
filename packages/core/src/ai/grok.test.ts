@@ -46,7 +46,35 @@ test("ollama client reads the chat payload", async () => {
 
 test("factory refuses grok without a key and accepts mock", () => {
   const grok = loadConfig({ LOJO_LLM_PROVIDER: "grok" });
+  assert.equal(grok.llmProvider, "grok");
+  assert.equal(grok.grokModel, "grok-3-mini");
   assert.throws(() => createLlmClient(grok));
   const mock = createLlmClient(loadConfig({ LOJO_LLM_PROVIDER: "mock" }));
   assert.equal(mock.name, "mock");
+});
+
+test("grok aborts a hung call at the per-request timeout", async () => {
+  const client = new GrokLlm({
+    apiKey: "test-key",
+    baseUrl: "https://api.x.ai/v1",
+    model: "grok-3-mini",
+    fetchImpl: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) {
+          reject(new Error("missing abort signal"));
+          return;
+        }
+        if (signal.aborted) {
+          reject(new Error("aborted"));
+          return;
+        }
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  });
+  assert.equal(client.model, "grok-3-mini");
+  const started = Date.now();
+  await assert.rejects(client.complete({ system: "s", user: "u", maxTokens: 20, timeoutMs: 50 }), /aborted/);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 1_000, `hung grok call took ${elapsed}ms`);
 });
