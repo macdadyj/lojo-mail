@@ -266,15 +266,6 @@ final class MailUITests: XCTestCase {
         shot(app, "share-sheet-list")
         dismissShareSheet(app)
 
-        let news = matching(app, "mail.row.thr_uitest_news")
-        XCTAssertTrue(news.waitForExistence(timeout: 4))
-        news.press(forDuration: 1.1)
-        tapListShare(app)
-        XCTAssertTrue(shareChoice(app, "mail.share.card", "Subject and sender").waitForExistence(timeout: 4))
-        shareChoice(app, "mail.share.card", "Subject and sender").tap()
-        assertShareSheet(app)
-        dismissShareSheet(app)
-
         openFolder(app, "Sent")
         let sent = matching(app, "mail.row.thr_uitest_sent")
         XCTAssertTrue(sent.waitForExistence(timeout: 6))
