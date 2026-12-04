@@ -10,6 +10,8 @@ public enum UITestFixtures {
 
     public static let threadId = "thr_uitest_gate"
     public static let messageId = "msg_uitest_gate"
+    public static let imageAttachmentId = "att_uitest"
+    public static let notesAttachmentId = "att_uitest_notes"
     public static let draftId = "drf_uitest_queue"
     public static let sentDraftId = "drf_uitest_sent"
 
@@ -26,7 +28,7 @@ public enum UITestFixtures {
     public static func inbox() throws -> [Message] {
         try decodeMessages("""
         [
-          {"id":"msg_uitest_gate","threadId":"thr_uitest_gate","folder":"inbox","origin":"inbound","from":{"email":"ada@example.com","name":"Ada"},"to":[{"email":"lojo@cyberphysical.us"},{"email":"bea@example.com"}],"cc":[{"email":"ada@example.com"},{"email":"copy@example.com"}],"subject":"Gate sensor","date":"2026-10-15T14:05:00.000Z","snippet":"The north gate is back online.","unread":true,"labels":[],"attachments":[{"id":"att_uitest","filename":"gate.jpg","contentType":"image/jpeg","size":24000}],"bulk":false,"pgpEncrypted":false,"ai":{"priority":"later","phishingScore":0},"locked":false,"text":"The north gate is back online. No action needed.","verdicts":{"dmarc":"pass","spf":"pass","dkim":"pass"}},
+          {"id":"msg_uitest_gate","threadId":"thr_uitest_gate","folder":"inbox","origin":"inbound","from":{"email":"ada@example.com","name":"Ada"},"to":[{"email":"lojo@cyberphysical.us"},{"email":"bea@example.com"}],"cc":[{"email":"ada@example.com"},{"email":"copy@example.com"}],"subject":"Gate sensor","date":"2026-10-15T14:05:00.000Z","snippet":"The north gate is back online.","unread":true,"labels":[],"attachments":[{"id":"att_uitest","filename":"gate.jpg","contentType":"image/jpeg","size":24000},{"id":"att_uitest_notes","filename":"Gate notes.txt","contentType":"text/plain","size":17}],"bulk":false,"pgpEncrypted":false,"ai":{"priority":"later","phishingScore":0},"locked":false,"text":"The north gate is back online. No action needed.","verdicts":{"dmarc":"pass","spf":"pass","dkim":"pass"}},
           {"id":"msg_uitest_news","threadId":"thr_uitest_news","folder":"inbox","origin":"inbound","from":{"email":"news@northwind.example","name":"Northwind"},"to":[{"email":"lojo@cyberphysical.us"}],"subject":"Weekly notes","date":"2026-10-14T09:00:00.000Z","snippet":"This week's newsletter.","unread":false,"labels":[],"attachments":[],"locked":false,"text":"This week's newsletter from Northwind."}
         ]
         """)
@@ -90,6 +92,25 @@ public enum UITestFixtures {
             SiBlock(ruleId: "si-block-sender-news", kind: "sender", value: "ads@example.com", name: "SI block"),
         ]
     }
+
+    /// Bytes the UI-test mailbox returns from `attachmentData`. Same in-memory path as message text: nothing is fetched and nothing is written ahead of the share sheet.
+    public static func attachmentData(messageId: String, attachmentId: String) -> Data? {
+        guard messageId == Self.messageId else { return nil }
+        switch attachmentId {
+        case imageAttachmentId:
+            return imageJPEG
+        case notesAttachmentId:
+            return Data("North gate notes.\n".utf8)
+        default:
+            return nil
+        }
+    }
+
+    /// A 1×1 JPEG. The inbox row still shows the fixture's declared size; these are the bytes the share sheet receives.
+    public static let imageJPEG: Data = {
+        let base64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAkGBxISEhUSEhIVFRUVFRUVFRUVFRUVFRUWFxUVFRUYHSggGBolGxUVITEhJSkrLi4uFx8zODMtNygtLisBCgoKDg0OGhAQGy0lHyUtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLf/AABEIAQAAgAMBIgACEQEDEQH/xAAbAAABBQEBAAAAAAAAAAAAAAADAAIEBQYBB//EABQBAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8A7gD/2Q=="
+        return Data(base64Encoded: base64) ?? Data()
+    }()
 
     public static func body(for message: Message) -> SealedBody {
         SealedBody(

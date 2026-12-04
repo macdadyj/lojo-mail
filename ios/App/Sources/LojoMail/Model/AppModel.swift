@@ -748,6 +748,12 @@ final class AppModel {
 
     /// Decrypted bytes, in memory only (forwarding re-attaches them without writing them to disk).
     func attachmentData(_ attachment: AttachmentMeta, of message: Message) async throws -> Data {
+        if launch.uiTest {
+            guard let data = UITestFixtures.attachmentData(messageId: message.id, attachmentId: attachment.id) else {
+                throw APIError.offline
+            }
+            return data
+        }
         let payload = try await call { try await $0.attachment(messageId: message.id, attachmentId: attachment.id) }
         let context = Envelope.attachmentContext(message.id, attachment.id)
         let bytes: Data
@@ -763,6 +769,44 @@ final class AppModel {
             bytes = try Envelope.open(try Envelope.decodeBlob(data), with: key, context: context)
         }
         return bytes
+    }
+
+    /// Body text only when this message is already open in memory. Sharing does not decrypt a sealed body.
+    func shareBodySource(_ message: Message) -> MessageShare.BodySource {
+        switch bodies[message.id] {
+        case .opened(_):
+            return .shown(bodyText(message) ?? "")
+        case .locked, .failed(_), nil:
+            return .notShown
+        }
+    }
+
+    /// Full-message shares of an open body also include attachment bytes. A selection or the list card does not.
+    /// Filenames that could not be read are returned so the UI can say so without logging the file.
+    func sharePayload(for message: Message, choice: MessageShare.Choice) async -> (payload: MessageShare.Payload, skipped: [String])? {
+        let source = shareBodySource(message)
+        var files: [MessageShare.AttachmentBytes] = []
+        var skipped: [String] = []
+        if case .fullMessage = choice, case .shown = source {
+            for attachment in message.attachments {
+                do {
+                    let data = try await attachmentData(attachment, of: message)
+                    files.append(MessageShare.AttachmentBytes(filename: attachment.filename, contentType: attachment.contentType, data: data))
+                } catch {
+                    skipped.append(attachment.filename)
+                }
+            }
+        }
+        guard let payload = MessageShare.payload(
+            senderName: message.from.name ?? "",
+            senderEmail: message.from.email,
+            subject: message.subject,
+            snippet: message.snippet,
+            body: source,
+            choice: choice,
+            attachments: files
+        ) else { return nil }
+        return (payload, skipped)
     }
 
     /// From the latest `/v1/settings`; `nil` if the server does not accept files on drafts.
