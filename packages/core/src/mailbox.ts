@@ -1156,7 +1156,7 @@ export class Mailbox {
 
   /**
    * Trash is default-deny: agents never move mail there (see `trash`). Moving out of trash clears the trash markers.
-   * Archive and spam keep unread. Trash marks read, and filing into Sent does too.
+   * Archive and Inbox keep unread. Spam, Trash, and Sent mark mail read.
    */
   async move(messageId: string, folder: Folder, actor: Actor = "agent"): Promise<StoredMessage> {
     if (folder === "trash") {
@@ -1167,7 +1167,7 @@ export class Mailbox {
     if (folder === "drafts") throw new MailError("Messages cannot be filed as drafts", "invalid");
     if (folder === "sent" && message.origin !== "sent") throw new MailError("Only mail Jon sent can be filed in Sent", "invalid");
     const patch: MessagePatch = { folder };
-    if (folder === "sent") patch.unread = false;
+    if (folder === "sent" || folder === "spam") patch.unread = false;
     const remove: Array<keyof MessagePatch> = message.folder === "trash" ? ["trashedAt", "trashedBy", "keepUntil"] : [];
     const updated = await this.deps.store.updateMessage(messageId, patch, remove);
     await refreshThread(this.deps.store, updated.threadId, updated.subject, [updated]);

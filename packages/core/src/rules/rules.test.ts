@@ -63,7 +63,7 @@ test("label, move and mark-read rules file mail at delivery, in one write, and a
   assert.match((await audit(world, "rule.apply"))[0]?.detail ?? "", /rule:leases label,move,markRead/);
 });
 
-test("a move to archive or spam without markRead leaves inbound mail unread", async () => {
+test("a move to archive without markRead leaves inbound mail unread, and spam marks it read", async () => {
   for (const folder of ["archive", "spam"] as const) {
     const world = await withRules({}, [
       {
@@ -76,7 +76,7 @@ test("a move to archive or spam without markRead leaves inbound mail unread", as
     const { message } = await world.ingest(fixture("personal.eml"));
     const stored = await world.store.getMessage(message.id);
     assert.equal(stored?.folder, folder);
-    assert.equal(stored?.unread, true, folder);
+    assert.equal(stored?.unread, folder === "archive", folder);
     assert.ok(stored?.labels.includes("tls-rpt"));
   }
 });
@@ -103,7 +103,7 @@ test("a trash rule never hard deletes: the message stays, is stamped with its re
   await assert.rejects(world.mailbox.move(message.id, "trash", "agent"), /Only a signed-in human/);
 });
 
-test("move to archive or spam keeps the read state, inbox does not change it, and trash marks read", async () => {
+test("move to archive keeps unread, inbox does not change it, and spam and trash mark read", async () => {
   const world = await memoryWorld();
   const { message } = await world.ingest(fixture("personal.eml"));
   assert.equal(message.unread, true);
@@ -111,20 +111,19 @@ test("move to archive or spam keeps the read state, inbox does not change it, an
   const archived = await world.mailbox.move(message.id, "archive");
   assert.equal(archived.folder, "archive");
   assert.equal(archived.unread, true);
-  const spam = await world.mailbox.move(message.id, "spam");
-  assert.equal(spam.folder, "spam");
-  assert.equal(spam.unread, true);
-
   const stillUnread = await world.mailbox.move(message.id, "inbox");
   assert.equal(stillUnread.folder, "inbox");
   assert.equal(stillUnread.unread, true);
 
-  await world.mailbox.setUnread(message.id, false);
-  const readArchived = await world.mailbox.move(message.id, "archive");
-  assert.equal(readArchived.unread, false);
+  const spam = await world.mailbox.move(message.id, "spam");
+  assert.equal(spam.folder, "spam");
+  assert.equal(spam.unread, false);
   const readInbox = await world.mailbox.move(message.id, "inbox");
   assert.equal(readInbox.folder, "inbox");
   assert.equal(readInbox.unread, false);
+
+  const readArchived = await world.mailbox.move(message.id, "archive");
+  assert.equal(readArchived.unread, false);
 
   const { message: fresh } = await world.ingest(fixture("newsletter.eml"));
   assert.equal(fresh.unread, true);
