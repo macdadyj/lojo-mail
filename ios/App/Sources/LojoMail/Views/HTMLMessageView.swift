@@ -3,7 +3,7 @@ import SwiftUI
 @preconcurrency import WebKit
 
 /// HTML mail inside the message scroll view. JavaScript is off, remote images and other
-/// subresources are blocked, and a tapped link leaves the app for Safari.
+/// subresources are blocked, and a tapped link is handed to the reader before it can leave the app.
 struct HTMLMessageView: View {
     var html: String
     var plainText: String
