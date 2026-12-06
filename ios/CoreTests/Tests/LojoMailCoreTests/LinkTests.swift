@@ -133,4 +133,91 @@ final class LinkTests: XCTestCase {
         let huge = "<p>" + String(repeating: "x", count: 200_001) + "</p>"
         XCTAssertEqual(visible(MessageLinks.messageParts(text: "plain fallback", html: huge)), "plain fallback")
     }
+
+    /// HTML mail passes the raw href to `MessageLinks.activation`, the decision `openMessageLink` uses.
+    /// An unverified sender confirms. http(s) is unwrapped and refused unless the host is public.
+    func testHTMLLinksFromAnUnverifiedSenderWaitForConfirmation() throws {
+        let direct = MessageLinks.linksOpenDirectly(
+            message(from: "ada@example.com", dmarc: "fail"),
+            trusted: MessageLinks.defaultTrustedDomains
+        )
+        XCTAssertFalse(direct)
+
+        try assertActivation("http://example.com/notes", direct: direct, opensDirectly: false, href: "http://example.com/notes")
+        try assertActivation("https://example.com/notes", direct: direct, opensDirectly: false, href: "https://example.com/notes")
+        try assertActivation("mailto:ada@example.com", direct: direct, opensDirectly: false, href: "mailto:ada@example.com")
+        try assertActivation(
+            "https://email.apple.com/click?link=https%3A%2F%2Ftestflight.apple.com%2Fjoin%2FAbCdEf12",
+            direct: direct,
+            opensDirectly: false,
+            href: "https://testflight.apple.com/join/AbCdEf12"
+        )
+        try assertRefused("http://127.0.0.1/admin", direct: direct)
+        try assertRefused("https://169.254.169.254/latest", direct: direct)
+        try assertRefused("https://user:pass@example.com/secret", direct: direct)
+        try assertRefused("javascript:alert(1)", direct: direct)
+        try assertRefused("http://localhost/admin", direct: direct)
+    }
+
+    func testHTMLLinksFromAVerifiedSenderOpenWithoutAsking() throws {
+        let direct = MessageLinks.linksOpenDirectly(message(), trusted: MessageLinks.defaultTrustedDomains)
+        XCTAssertTrue(direct)
+
+        try assertActivation("https://example.com/notes", direct: direct, opensDirectly: true, href: "https://example.com/notes")
+        try assertActivation("http://example.com/notes", direct: direct, opensDirectly: true, href: "http://example.com/notes")
+        try assertActivation("mailto:ada@example.com", direct: direct, opensDirectly: true, href: "mailto:ada@example.com")
+        try assertActivation(
+            "https://www.google.com/url?q=https%3A%2F%2Fgithub.com%2Forg&sa=D",
+            direct: direct,
+            opensDirectly: true,
+            href: "https://github.com/org"
+        )
+        try assertRefused("http://127.0.0.1/admin", direct: direct)
+        try assertRefused("https://user:pass@example.com/secret", direct: direct)
+    }
+
+    func testPlainTextConfirmMarkerStillAsksAndRoundTrips() throws {
+        let href = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        let marker = try XCTUnwrap(MessageLinks.confirmMarker(wrapping: href))
+        XCTAssertEqual(marker.scheme, MessageLinks.confirmMarkerScheme)
+        let result = MessageLinks.activation(for: marker, linksOpenDirectly: true)
+        guard case .confirm(let destination) = result else {
+            return XCTFail("a plain-text marker asks even when other links open directly")
+        }
+        XCTAssertEqual(destination.absoluteString, href.absoluteString)
+
+        let privateURL = try XCTUnwrap(URL(string: "http://127.0.0.1/admin"))
+        XCTAssertNil(MessageLinks.confirmMarker(wrapping: privateURL))
+        var crafted = URLComponents()
+        crafted.scheme = MessageLinks.confirmMarkerScheme
+        crafted.host = "open"
+        crafted.queryItems = [URLQueryItem(name: "u", value: privateURL.absoluteString)]
+        let markerToLocalhost = try XCTUnwrap(crafted.url)
+        XCTAssertNil(MessageLinks.activation(for: markerToLocalhost, linksOpenDirectly: false))
+    }
+
+    private func assertActivation(
+        _ raw: String,
+        direct: Bool,
+        opensDirectly: Bool,
+        href: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let url = try XCTUnwrap(URL(string: raw), file: file, line: line)
+        let result = try XCTUnwrap(MessageLinks.activation(for: url, linksOpenDirectly: direct), raw, file: file, line: line)
+        switch result {
+        case .confirm(let destination):
+            XCTAssertFalse(opensDirectly, "\(raw) should open directly", file: file, line: line)
+            XCTAssertEqual(destination.absoluteString, href, file: file, line: line)
+        case .open(let destination):
+            XCTAssertTrue(opensDirectly, "\(raw) should wait for confirmation", file: file, line: line)
+            XCTAssertEqual(destination.absoluteString, href, file: file, line: line)
+        }
+    }
+
+    private func assertRefused(_ raw: String, direct: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+        let url = try XCTUnwrap(URL(string: raw), file: file, line: line)
+        XCTAssertNil(MessageLinks.activation(for: url, linksOpenDirectly: direct), raw, file: file, line: line)
+    }
 }

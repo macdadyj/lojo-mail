@@ -85,6 +85,85 @@ public enum MessageLinks {
         return current
     }
 
+    /// What a tapped link in a message should do. Plain text from an untrusted sender arrives as a
+    /// `lojo-confirm:` marker. HTML mail arrives as the raw href. http(s) is unwrapped and limited to a
+    /// public host with no credentials before it can be confirmed or opened. mailto is confirmed or opened
+    /// as itself. Anything else is dropped.
+    public enum Activation: Equatable, Sendable {
+        case confirm(URL)
+        case open(URL)
+    }
+
+    public static let confirmMarkerScheme = "lojo-confirm"
+
+    /// The private-scheme URL plain text uses so a tap can be told from a link that opens directly.
+    public static func confirmMarker(wrapping url: URL) -> URL? {
+        guard openableURL(url) != nil else { return nil }
+        var components = URLComponents()
+        components.scheme = confirmMarkerScheme
+        components.host = "open"
+        components.queryItems = [URLQueryItem(name: "u", value: url.absoluteString)]
+        return components.url
+    }
+
+    /// The destination carried in a confirm-marker, after the same public-host and tracking checks as any other link.
+    public static func confirmedTarget(of marker: URL) -> URL? {
+        guard marker.scheme?.lowercased() == confirmMarkerScheme,
+              let value = URLComponents(url: marker, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "u" })?.value,
+              let url = URL(string: value) else { return nil }
+        return openableURL(url)
+    }
+
+    /// http(s) after tracking unwrapping and the public-host check, or a mailto address. Nil refuses the tap.
+    public static func openableURL(_ url: URL) -> URL? {
+        switch url.scheme?.lowercased() {
+        case "https", "http":
+            return unwrapTrackingURL(url.absoluteString)
+        case "mailto":
+            return mailtoDestination(url)
+        default:
+            return nil
+        }
+    }
+
+    /// HTML and plain-text taps share this. A confirm-marker always asks. Any other openable URL asks when
+    /// `linksOpenDirectly` is false and opens immediately when it is true.
+    public static func activation(for url: URL, linksOpenDirectly: Bool) -> Activation? {
+        if url.scheme?.lowercased() == confirmMarkerScheme {
+            guard let target = confirmedTarget(of: url) else { return nil }
+            return .confirm(target)
+        }
+        guard let destination = openableURL(url) else { return nil }
+        if linksOpenDirectly { return .open(destination) }
+        return .confirm(destination)
+    }
+
+    private static func mailtoDestination(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "mailto" else { return nil }
+        let raw = url.absoluteString
+        guard raw.unicodeScalars.allSatisfy({ $0.value > 0x1f && $0.value != 0x7f }) else { return nil }
+        // `mailto://user:pass@host` is an authority URL, not an address.
+        if raw.lowercased().hasPrefix("mailto://") { return nil }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let path = (components.path.removingPercentEncoding ?? components.path)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let address: String
+        if path.contains("@") {
+            address = path
+        } else if let user = components.percentEncodedUser ?? components.user, let host = components.host, !user.isEmpty, !host.isEmpty {
+            address = "\(user)@\(host)"
+        } else {
+            return nil
+        }
+        guard address.contains("@"),
+              !address.contains(" "),
+              !address.contains("<"),
+              !address.contains(">"),
+              !address.contains(":"),
+              address.unicodeScalars.allSatisfy({ $0.value > 0x1f && $0.value != 0x7f }) else { return nil }
+        return components.url ?? url
+    }
+
     private static func publicHTTPURL(_ raw: String) -> URL? {
         let cleaned = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value > 0x1f && $0.value != 0x7f }))
             .trimmingCharacters(in: .whitespacesAndNewlines)

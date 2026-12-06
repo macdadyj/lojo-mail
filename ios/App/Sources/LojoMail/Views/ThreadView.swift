@@ -644,14 +644,24 @@ struct MessageCard<MessageMenu: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Plain text hands over a confirm-marker. HTML mail hands over the raw href. Both go through
+    /// `MessageLinks.activation`, so an untrusted sender confirms and http(s) is unwrapped and limited
+    /// to a public host before Safari or Mail can open it.
     private func openMessageLink(_ url: URL) {
-        if let guarded = GuardedLink(marker: url) {
-            pendingLink = guarded
-            return
+        guard let activation = MessageLinks.activation(for: url, linksOpenDirectly: linksOpenDirectly) else { return }
+        switch activation {
+        case .confirm(let destination):
+            if let guarded = GuardedLink(marker: url) {
+                pendingLink = guarded
+                return
+            }
+            if !linksOpenDirectly, let guarded = GuardedLink(url: destination) {
+                pendingLink = guarded
+                return
+            }
+        case .open(let destination):
+            UIApplication.shared.open(destination)
         }
-        let scheme = url.scheme?.lowercased()
-        guard scheme == "https" || scheme == "http" || scheme == "mailto" else { return }
-        UIApplication.shared.open(url)
     }
 
     private var attachments: some View {

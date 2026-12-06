@@ -238,30 +238,22 @@ func linkified(_ text: String, schemes: Set<String> = ["http", "https", "mailto"
 /// A link in a message that waits for a confirmation. Carried through `Text` as a private-scheme URL so the
 /// `openURL` handler can tell it from a link that opens directly.
 struct GuardedLink: Identifiable {
-    static let scheme = "lojo-confirm"
-
     let url: URL
     var id: String { url.absoluteString }
     var domain: String { url.host ?? url.absoluteString }
 
     init?(url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" || scheme == "mailto" else { return nil }
         self.url = url
     }
 
     init?(marker: URL) {
-        guard marker.scheme == Self.scheme,
-              let target = URLComponents(url: marker, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "u" })?.value,
-              let url = URL(string: target) else { return nil }
-        self.init(url: url)
+        guard let url = MessageLinks.confirmedTarget(of: marker) else { return nil }
+        self.url = url
     }
 
     var marker: URL? {
-        var components = URLComponents()
-        components.scheme = Self.scheme
-        components.host = "open"
-        components.queryItems = [URLQueryItem(name: "u", value: url.absoluteString)]
-        return components.url
+        MessageLinks.confirmMarker(wrapping: url)
     }
 }
 
