@@ -1,0 +1,211 @@
+import Foundation
+
+/// Named and numeric character references (`&shy;`, `&nbsp;`, `&#169;`, `&#x41;`).
+public enum HTMLEntities {
+    public static func decode(_ value: String) -> String {
+        guard value.contains("&"), let regex = try? NSRegularExpression(pattern: "&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);") else { return value }
+        let ns = value as NSString
+        var out = ""
+        var last = 0
+        for match in regex.matches(in: value, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let entity = ns.substring(with: match.range)
+            let body = ns.substring(with: match.range(at: 1))
+            out += replacement(for: body) ?? entity
+            last = match.range.location + match.range.length
+        }
+        out += ns.substring(from: last)
+        return out
+    }
+
+    private static func replacement(for body: String) -> String? {
+        switch body.lowercased() {
+        case "amp": "&"
+        case "lt": "<"
+        case "gt": ">"
+        case "quot": "\""
+        case "apos": "'"
+        case "nbsp": " "
+        case "shy": "\u{00AD}"
+        case "zwnj": "\u{200C}"
+        case "zwj": "\u{200D}"
+        case "mdash": "\u{2014}"
+        case "ndash": "\u{2013}"
+        case "hellip": "\u{2026}"
+        case "rsquo": "\u{2019}"
+        case "lsquo": "\u{2018}"
+        case "rdquo": "\u{201D}"
+        case "ldquo": "\u{201C}"
+        case "bull": "\u{2022}"
+        case "copy": "\u{00A9}"
+        default: numeric(body)
+        }
+    }
+
+    private static func numeric(_ body: String) -> String? {
+        guard body.hasPrefix("#") else { return nil }
+        let hex = body.lowercased().hasPrefix("#x")
+        guard let code = UInt32(body.dropFirst(hex ? 2 : 1), radix: hex ? 16 : 10), code > 0, code <= 0x10FFFF,
+              !(0xD800...0xDFFF).contains(code), let scalar = Unicode.Scalar(code) else { return nil }
+        return String(Character(scalar))
+    }
+}
+
+/// Whether a decrypted body is HTML, and the plain text used for snippets, quotes, and SI.
+public enum HTMLBody {
+    public static let maxChars = 200_000
+
+    /// A short promotional message in the shape of the Dec 2026 report: a doctype, `&shy;` preheader
+    /// padding, and the real sentence buried after it.
+    public static let gearPromoFixture = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8">
+    <title>Now live</title>
+    <style>.preheader{display:none}</style>
+    </head>
+    <body>
+    <div class="preheader">&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;&shy;</div>
+    <h1>Now live: The Holy Family Combat Rosary</h1>
+    <p>The Holy Family Combat Rosary is available from Roman Catholic Gear.</p>
+    <p>Fish &amp; chips&nbsp;&#169; &#x41;</p>
+    <a href="https://romancatholicgear.com/rosary">Shop the rosary</a>
+    <img src="https://romancatholicgear.com/pixel.gif" alt="tracking pixel">
+    <script>alert(1)</script>
+    </body>
+    </html>
+    """
+
+    public static func isHTMLContentType(_ contentType: String?) -> Bool {
+        guard let contentType else { return false }
+        let type = contentType.split(separator: ";", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+        return type == "text/html" || type == "application/xhtml+xml"
+    }
+
+    /// A text body that is really an HTML document, ignoring a leading byte-order mark and whitespace.
+    public static func looksLikeHTMLDocument(_ text: String?) -> Bool {
+        var raw = text ?? ""
+        if raw.hasPrefix("\u{FEFF}") { raw.removeFirst() }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let head = trimmed.prefix(32).lowercased()
+        return head.hasPrefix("<!doctype") || head.hasPrefix("<html")
+    }
+
+    /// True when `text` should be treated as HTML rather than a multipart text/plain part.
+    public static func isMarkup(contentType: String?, text: String?) -> Bool {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return false }
+        if looksLikeHTMLDocument(trimmed) { return true }
+        return isHTMLContentType(contentType) && trimmed.contains("<")
+    }
+
+    /// HTML to draw. The HTML part wins. A text/plain part is used only when this returns nil.
+    /// Nil means the message stays plain text (no HTML, or the HTML is over `maxChars`).
+    public static func renderSource(contentType: String? = nil, text: String?, html: String?) -> String? {
+        if let html {
+            let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed.count <= maxChars { return html }
+        }
+        guard let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isMarkup(contentType: contentType, text: trimmed), trimmed.count <= maxChars else { return nil }
+        return text
+    }
+
+    /// Plain text for a preview, a quote, or the SI input.
+    /// A real text/plain part is kept. A text body that is HTML is stripped and decoded.
+    public static func plainText(contentType: String? = nil, text: String?, html: String?) -> String {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let markup = isMarkup(contentType: contentType, text: trimmed)
+        if renderSource(contentType: contentType, text: text, html: html) == nil {
+            if !trimmed.isEmpty, !markup { return trimmed }
+            if markup { return MailText.plainText(fromHTML: trimmed) }
+            if let html, !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return MailText.plainText(fromHTML: html)
+            }
+            return trimmed
+        }
+        if !trimmed.isEmpty, !markup { return trimmed }
+        let source = renderSource(contentType: contentType, text: text, html: html) ?? trimmed
+        return MailText.plainText(fromHTML: source)
+    }
+}
+
+/// The document handed to the sandboxed web view. Scripts are removed. Remote images are refused by CSP.
+public enum HTMLDocument {
+    public static let ruleListIdentifier = "lojo.mail.html.block-remote"
+
+    /// Content-blocker rules: every remote image, font, script, and stylesheet.
+    public static let contentRuleList = """
+    [{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","font","media","script","svg-document","popup","raw"]},"action":{"type":"block"}},{"trigger":{"url-filter":"https?://.*"},"action":{"type":"block"}}]
+    """
+
+    public static func sanitized(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: "\0", with: "")
+        for tag in ["script", "iframe", "object", "embed", "applet", "form", "noscript"] {
+            text = replace(text, "<\(tag)\\b[\\s\\S]*?</\(tag)\\s*>", "")
+            text = replace(text, "<\(tag)\\b[^>]*>", "")
+        }
+        text = replace(text, "<base\\b[^>]*>", "")
+        text = replace(text, "<link\\b[^>]*>", "")
+        text = replace(text, "<meta\\b[^>]*http-equiv\\s*=\\s*['\"]?refresh['\"]?[^>]*>", "")
+        text = replace(text, "\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "")
+        text = replace(text, "(href|src)\\s*=\\s*(['\"])\\s*javascript:[^'\"]*\\2", "$1=$2#$2")
+        text = replace(text, "(href|src)\\s*=\\s*javascript:[^\\s>]+", "$1=\"#\"")
+        return text
+    }
+
+    /// Full document with a CSP and colors for mail that does not set its own.
+    /// Author styles loaded after this block still win, so a designed email keeps its palette.
+    public static func document(wrapping html: String) -> String {
+        let safe = sanitized(html)
+        let head = """
+        <meta charset="utf-8">\
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">\
+        <meta http-equiv="Content-Security-Policy" content="\(csp)">\
+        <style>\(stylesheet)</style>
+        """
+        if let range = safe.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            var copy = safe
+            copy.insert(contentsOf: head, at: range.upperBound)
+            return copy
+        }
+        if let range = safe.range(of: "<html[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            var copy = safe
+            copy.insert(contentsOf: "<head>\(head)</head>", at: range.upperBound)
+            return copy
+        }
+        return "<!DOCTYPE html><html><head>\(head)</head><body>\(safe)</body></html>"
+    }
+
+    private static var csp: String {
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; media-src 'none'; font-src 'none'; connect-src 'none'; script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
+    }
+
+    private static var stylesheet: String {
+        let lightCard = MailPalette.card(.light).hex
+        let darkCard = MailPalette.card(.dark).hex
+        let lightText = MailPalette.bodyText(.light).hex
+        let darkText = MailPalette.bodyText(.dark).hex
+        let lightLink = MailPalette.accent(.light).hex
+        let darkLink = MailPalette.accent(.dark).hex
+        return """
+        :root { color-scheme: light dark; }
+        html, body { margin: 0; padding: 0; background: \(lightCard); color: \(lightText); font: -apple-system-body; line-height: 1.45; overflow-wrap: anywhere; word-wrap: break-word; }
+        a { color: \(lightLink); }
+        img, picture, video, svg, iframe, object, embed { display: none !important; }
+        @media (prefers-color-scheme: dark) {
+          html, body { background: \(darkCard); color: \(darkText); }
+          a { color: \(darkLink); }
+        }
+        """
+    }
+
+    private static func replace(_ text: String, _ pattern: String, _ template: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+}

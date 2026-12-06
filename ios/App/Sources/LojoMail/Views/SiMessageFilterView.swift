@@ -36,7 +36,7 @@ struct SiMessageFilterView: View {
     var body: some View {
         List {
             if filter.killSwitch {
-                Banner(text: "SI filters are stopped. Release the switch in Settings to apply anything.", systemImage: "hand.raised.fill", tint: .orange)
+                Banner(text: "SI filters are stopped. Release the switch in Settings to apply anything.", systemImage: "hand.raised.fill", tint: Theme.warning)
                     .listRowSeparator(.hidden)
             }
             Section {
@@ -61,7 +61,7 @@ struct SiMessageFilterView: View {
                     .foregroundStyle(.secondary)
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                Text(error).font(.footnote).foregroundStyle(Theme.danger)
             }
         }
         .navigationTitle(SiEntry.filterTitle)

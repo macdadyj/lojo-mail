@@ -26,7 +26,7 @@ struct ReviewView: View {
                         .accessibilityIdentifier("review.explanation")
                 }
                 if !model.online {
-                    Banner(text: "Offline", systemImage: "wifi.slash", tint: .orange).listRowSeparator(.hidden)
+                    Banner(text: "Offline", systemImage: "wifi.slash", tint: Theme.warning).listRowSeparator(.hidden)
                 }
                 section("Waiting for your approval", waiting, systemImage: "hourglass")
                 section("Written by SI and assistants", bots, systemImage: "sparkles")
@@ -105,7 +105,7 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Chip(text: view.draft.origin.chip, systemImage: view.draft.origin.isBot ? "sparkles" : "person", tint: view.draft.origin.isBot ? Theme.si : Theme.accent)
-                    Chip(text: view.draft.status.label, tint: view.draft.status == .pendingApproval ? .orange : .secondary)
+                    Chip(text: view.draft.status.label, tint: view.draft.status == .pendingApproval ? Theme.warning : Theme.secondaryText)
                     Spacer()
                     Text(ISODate.parse(view.draft.updatedAt)?.mailListStamp ?? "").font(.caption).foregroundStyle(.secondary)
                 }
@@ -184,7 +184,7 @@ struct RulesView: View {
                             ruleRow(rule)
                                 .swipeActions {
                                     if rule.enabled {
-                                        Button("Disable") { Task { await model.disableRule(rule.id) } }.tint(.orange)
+                                        Button("Disable") { Task { await model.disableRule(rule.id) } }.tint(Theme.warning)
                                     }
                                 }
                         }
@@ -232,7 +232,7 @@ struct RulesView: View {
 
     private func killSwitchCard(_ doc: RulesDocument) -> some View {
         let stopped = doc.killSwitch || !serverAllows
-        let tint: Color = stopped ? .green : .orange
+        let tint: Color = stopped ? Theme.success : Theme.warning
         let headline: String = {
             if doc.killSwitch { return "Autonomous sending is stopped" }
             if !serverAllows { return "Autonomous sending is off at the server" }
@@ -271,14 +271,14 @@ struct RulesView: View {
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .tint(Theme.dangerFill)
                 .controlSize(.large)
                 .accessibilityIdentifier("rules.kill-switch")
                 .accessibilityHint("Engages the kill switch. Replies fall back to drafts.")
             }
         }
         .padding(16)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(tint.opacity(MailPalette.alertOpacity), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 
@@ -294,13 +294,13 @@ struct RulesView: View {
         })) {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Stop all sending", systemImage: "xmark.octagon.fill")
-                    .foregroundStyle(stopped ? .red : .primary)
+                    .foregroundStyle(stopped ? Theme.danger : .primary)
                 Text(stopped ? "Nothing leaves the mailbox." : "Approved mail can be sent.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .tint(.red)
+        .tint(Theme.danger)
     }
 
     private func ruleRow(_ rule: Rule) -> some View {
@@ -308,13 +308,13 @@ struct RulesView: View {
             HStack {
                 Text(rule.name).font(.body.weight(.semibold))
                 Spacer()
-                Chip(text: rule.enabled ? "On" : "Off", tint: rule.enabled ? .green : .secondary)
+                Chip(text: rule.enabled ? "On" : "Off", tint: rule.enabled ? Theme.success : Theme.secondaryText)
             }
             Text(rule.actions.map(\.summary).joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
             FlowLayout {
-                if rule.autoSends { Chip(text: "Auto-send", systemImage: "paperplane", tint: .orange) }
+                if rule.autoSends { Chip(text: "Auto-send", systemImage: "paperplane", tint: Theme.warning) }
                 if rule.createdBy == "human" { Chip(text: "Written by you", systemImage: "person", tint: Theme.accent) }
-                if rule.stop == true { Chip(text: "Stops later rules", tint: .secondary) }
+                if rule.stop == true { Chip(text: "Stops later rules", tint: Theme.secondaryText) }
             }
         }
         .padding(.vertical, 2)

@@ -14,11 +14,33 @@ struct SettingsView: View {
     @State private var trustedError: String?
     @State private var siFilter: SiFilterRequest?
     @Environment(\.openReview) private var openReview
+    @AppStorage(AppearancePreference.storageKey) private var appearanceRaw = AppearancePreference.system.rawValue
+
+    private var appearance: Binding<AppearancePreference> {
+        Binding(
+            get: { AppearancePreference(rawValue: appearanceRaw) ?? .system },
+            set: { appearanceRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
             Form {
+                Section {
+                    Picker("Appearance", selection: appearance) {
+                        ForEach(AppearancePreference.allCases) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.appearance")
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("System matches this iPhone. Light and Dark stay on the choice you make here.")
+                }
+
                 Section("Getting started") {
                     ForEach(Array(SetupCopy.steps.enumerated()), id: \.offset) { index, step in
                         Text("\(index + 1). \(step)")
@@ -79,11 +101,11 @@ struct SettingsView: View {
                     if let key = model.key {
                         LabeledContent("Envelope key") {
                             if model.keyMismatch {
-                                Label("Wrong mailbox", systemImage: "exclamationmark.lock.fill").foregroundStyle(.red)
+                                Label("Wrong mailbox", systemImage: "exclamationmark.lock.fill").foregroundStyle(Theme.danger)
                             } else if model.serverSettings?.envelopeKeyFingerprint != nil {
-                                Label("Matches server", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                                Label("Matches server", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.success)
                             } else {
-                                Label("Loaded", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                                Label("Loaded", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.success)
                             }
                         }
                         LabeledContent("Fingerprint", value: key.fingerprint).font(.footnote.monospaced())
@@ -91,7 +113,7 @@ struct SettingsView: View {
                         Button("Remove key from this iPhone", role: .destructive) { confirmRemoveKey = true }
                     } else {
                         LabeledContent("Envelope key") {
-                            Label("Not loaded", systemImage: "lock.fill").foregroundStyle(.orange)
+                            Label("Not loaded", systemImage: "lock.fill").foregroundStyle(Theme.warning)
                         }
                         Button("Load envelope key…") { showKeySetup = true }
                     }
@@ -161,7 +183,7 @@ struct SettingsView: View {
                         trustedText = MessageLinks.defaultTrustedDomains.joined(separator: "\n")
                         saveTrusted()
                     }
-                    if let trustedError { Text(trustedError).font(.footnote).foregroundStyle(.red) }
+                    if let trustedError { Text(trustedError).font(.footnote).foregroundStyle(Theme.danger) }
                 } header: {
                     Text("Links")
                 } footer: {
@@ -179,13 +201,13 @@ struct SettingsView: View {
                     if apiText != model.apiBase.absoluteString {
                         Button("Use this server") { applyAPI() }
                     }
-                    if let apiError { Text(apiError).font(.footnote).foregroundStyle(.red) }
+                    if let apiError { Text(apiError).font(.footnote).foregroundStyle(Theme.danger) }
                     if let settings = model.serverSettings {
                         LabeledContent("Model", value: settings.llmProvider)
                         LabeledContent("SI budget today", value: "\(settings.budgetUsed.formatted()) / \(settings.dailyTokenBudget.formatted()) tokens")
                         LabeledContent("Attachments from the app") {
                             Text(settings.draftAttachments.map { "Up to \($0.maxFiles ?? AttachmentBudget.defaultMaxFiles) files, \(ByteSize.format($0.maxMessageBytes)) per message" } ?? "Not supported by this server")
-                                .foregroundStyle(settings.draftAttachments == nil ? .orange : .secondary)
+                                .foregroundStyle(settings.draftAttachments == nil ? Theme.warning : Theme.secondaryText)
                         }
                         if settings.dev { LabeledContent("Server", value: "local dev") }
                     }

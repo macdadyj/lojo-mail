@@ -108,7 +108,7 @@ struct ThreadView: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
                 if inTrash, let keep = messages.compactMap(\.keepUntil).compactMap(ISODate.parse).min() {
-                    Banner(text: "\(trashedByText) · kept until \(keep.formatted(date: .abbreviated, time: .omitted))", systemImage: "trash", tint: .secondary)
+                    Banner(text: "\(trashedByText) · kept until \(keep.formatted(date: .abbreviated, time: .omitted))", systemImage: "trash", tint: Theme.secondaryText)
                 }
                 if let phish = messages.first(where: \.looksPhishy) { phishingCard(phish) }
                 summaryCard
@@ -117,6 +117,7 @@ struct ThreadView: View {
                         message: message,
                         bodyState: model.bodies[message.id],
                         text: model.bodyText(message),
+                        html: model.bodyHTML(message),
                         parts: model.bodyParts(message),
                         linksOpenDirectly: model.linksOpenDirectly(message),
                         expanded: expanded.contains(message.id) || message.id == latest?.id,
@@ -130,7 +131,7 @@ struct ThreadView: View {
                     )
                 }
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                    Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.danger)
                 }
             }
             .padding()
@@ -153,6 +154,7 @@ struct ThreadView: View {
                 Label("SI summary", systemImage: "sparkles").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.si)
                 Text(summary)
                     .font(.body)
+                    .foregroundStyle(Theme.bodyText)
                     .lineSpacing(MailReading.bodyLineSpacing)
                 if !items.isEmpty {
                     ForEach(Array(Set(items.map(\.text))).sorted(), id: \.self) { item in
@@ -178,10 +180,10 @@ struct ThreadView: View {
             Text(reasons.isEmpty ? "Don't open links or attachments unless you expected this." : reasons.joined(separator: " "))
                 .font(.footnote)
         }
-        .foregroundStyle(.red)
+        .foregroundStyle(Theme.danger)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Theme.danger.opacity(MailPalette.alertOpacity), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -272,7 +274,7 @@ struct ThreadView: View {
                 }
             }
         } else {
-            barButton("Trash", "trash", tint: .red) { confirmTrash = true }
+            barButton("Trash", "trash", tint: Theme.danger) { confirmTrash = true }
                 .confirmationDialog("Move this conversation to Trash?", isPresented: $confirmTrash, titleVisibility: .visible) {
                     Button("Move to Trash", role: .destructive) {
                         Task {
@@ -334,7 +336,7 @@ struct ThreadView: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 2)
             .foregroundStyle(tint)
-            .background(prominent ? tint.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(prominent ? tint.opacity(MailPalette.bannerOpacity) : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -501,6 +503,7 @@ struct MessageCard<MessageMenu: View>: View {
     var message: Message
     var bodyState: BodyState?
     var text: String?
+    var html: String?
     var parts: [MessagePart]?
     var linksOpenDirectly: Bool
     var expanded: Bool
@@ -513,6 +516,7 @@ struct MessageCard<MessageMenu: View>: View {
     @ViewBuilder var messageMenu: () -> MessageMenu
 
     @State private var pendingLink: GuardedLink?
+    @State private var htmlFailed = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -526,7 +530,7 @@ struct MessageCard<MessageMenu: View>: View {
                 recipients
                 bodyView
                 if !message.attachments.isEmpty { attachments }
-            } else if let snippet = message.snippet {
+            } else if let snippet = message.snippet.map(MailText.displaySnippet), !snippet.isEmpty {
                 Text(snippet)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -574,10 +578,10 @@ struct MessageCard<MessageMenu: View>: View {
             if !cc.isEmpty { Text("Cc: \(cc)").font(.caption).foregroundStyle(.secondary) }
             FlowLayout {
                 if let verdicts = message.verdicts { authChip(verdicts) }
-                if message.pgpEncrypted == true { Chip(text: "OpenPGP", systemImage: "lock.fill", tint: .green) }
+                if message.pgpEncrypted == true { Chip(text: "OpenPGP", systemImage: "lock.fill", tint: Theme.success) }
                 if message.locked { Chip(text: "Sealed to your key", systemImage: "lock.shield", tint: Theme.accent) }
                 ForEach(message.labels.filter { $0 != Message.starLabel }, id: \.self) { label in
-                    Chip(text: label, systemImage: "tag", tint: .secondary)
+                    Chip(text: label, systemImage: "tag", tint: Theme.secondaryText)
                 }
             }
         }
@@ -589,7 +593,7 @@ struct MessageCard<MessageMenu: View>: View {
         return Chip(
             text: pass ? "Verified sender" : failed ? "Sender not verified" : "Unverified",
             systemImage: pass ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
-            tint: pass ? .green : failed ? .red : .orange
+            tint: pass ? Theme.success : failed ? Theme.danger : Theme.warning
         )
         .accessibilityLabel("SPF \(verdicts.spf ?? "none"), DKIM \(verdicts.dkim ?? "none"), DMARC \(verdicts.dmarc ?? "none")")
     }
@@ -598,12 +602,16 @@ struct MessageCard<MessageMenu: View>: View {
     private var bodyView: some View {
         switch bodyState {
         case .opened:
-            if let parts, !parts.isEmpty {
+            if let html, !htmlFailed {
+                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openMessageLink) {
+                    htmlFailed = true
+                }
+            } else if let parts, !parts.isEmpty, html == nil {
                 selectable(messageAttributedString(parts, direct: linksOpenDirectly))
             } else if let text, !text.isEmpty {
                 selectable(linkified(text))
             } else {
-                readable(Text("(no text)").foregroundStyle(.secondary))
+                readable(Text("(no text)").foregroundStyle(Theme.secondaryText))
             }
         case .locked:
             Button(action: onUnlock) {
@@ -611,7 +619,7 @@ struct MessageCard<MessageMenu: View>: View {
                     .font(.subheadline)
             }
         case .failed(let reason):
-            Label(reason, systemImage: "exclamationmark.lock").font(.subheadline).foregroundStyle(.red)
+            Label(reason, systemImage: "exclamationmark.lock").font(.subheadline).foregroundStyle(Theme.danger)
         case nil:
             HStack(spacing: 8) {
                 ProgressView()
@@ -623,6 +631,7 @@ struct MessageCard<MessageMenu: View>: View {
     private func readable(_ text: Text) -> some View {
         text
             .font(.body)
+            .foregroundStyle(Theme.bodyText)
             .lineSpacing(MailReading.bodyLineSpacing)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

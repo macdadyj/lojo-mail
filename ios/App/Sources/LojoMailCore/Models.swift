@@ -100,6 +100,8 @@ public struct Message: Codable, Sendable, Hashable, Identifiable {
     public var ai: AiPublic?
     public var locked: Bool
     public var text: String?
+    /// HTML part when the server includes it on an unlocked message. Sealed mail carries this on `SealedBody`.
+    public var html: String?
     public var summary: String?
     public var attachments: [AttachmentMeta]
     public var trashedAt: String?

@@ -61,11 +61,11 @@ struct SignInView: View {
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Theme.danger)
                     } else if let reason = model.signOutReason {
                         Label(reason, systemImage: "clock.badge.exclamationmark")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Theme.warning)
                     }
 
                     Button {
@@ -239,7 +239,7 @@ struct KeySetupView: View {
                     }
                 }
                 if let error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+                    Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger) }
                 }
             }
             .navigationTitle("Unlock your mail")

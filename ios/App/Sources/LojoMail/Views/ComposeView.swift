@@ -50,7 +50,7 @@ struct ComposeView: View {
             if let draft = model.draft {
                 Section {
                     HStack(spacing: 6) {
-                        Chip(text: draft.status.label, systemImage: draft.status == .pendingApproval ? "hourglass" : "doc", tint: draft.status == .pendingApproval ? .orange : .secondary)
+                        Chip(text: draft.status.label, systemImage: draft.status == .pendingApproval ? "hourglass" : "doc", tint: draft.status == .pendingApproval ? Theme.warning : Theme.secondaryText)
                         Chip(text: draft.origin.chip, systemImage: draft.origin.isBot ? "sparkles" : "person", tint: draft.origin.isBot ? Theme.si : Theme.accent)
                         if draft.aiGenerated == true && draft.origin != .ai { Chip(text: "SI text", systemImage: "sparkles", tint: Theme.si) }
                         Spacer()
@@ -59,7 +59,7 @@ struct ComposeView: View {
                         }
                     }
                     if let notice = draft.authorNotice {
-                        Label(notice, systemImage: "person.badge.shield.checkmark").font(.footnote).foregroundStyle(.orange)
+                        Label(notice, systemImage: "person.badge.shield.checkmark").font(.footnote).foregroundStyle(Theme.warning)
                     }
                 }
             }
@@ -73,7 +73,7 @@ struct ComposeView: View {
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.warning)
                 }
             }
             recipientFields(model)
@@ -250,7 +250,7 @@ struct ComposeView: View {
             Section {
                 Label("Stop all sending is on in Rules, so the server will refuse to send. You can still save to the approval queue.", systemImage: "xmark.octagon.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.danger)
             }
         }
         if app.sendTestMode {
@@ -261,16 +261,16 @@ struct ComposeView: View {
             Section {
                 Label(text, systemImage: "testtube.2")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.warning)
                 Button("Turn off test mode") { app.sendTestMode = false }
                     .accessibilityIdentifier("testmode.off")
             }
         }
         if let status = model.status {
-            Section { Label(status, systemImage: model.sentMessageId == nil ? "checkmark.circle" : "paperplane.fill").foregroundStyle(.green) }
+            Section { Label(status, systemImage: model.sentMessageId == nil ? "checkmark.circle" : "paperplane.fill").foregroundStyle(Theme.success) }
         }
         if let error = model.error {
-            Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
+            Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger) }
         }
     }
 
@@ -295,7 +295,7 @@ struct ComposeView: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         } footer: {
-            Text(footer).foregroundStyle(model.overBudget ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            Text(footer).foregroundStyle(model.overBudget ? AnyShapeStyle(Theme.danger) : AnyShapeStyle(Theme.secondaryText))
         }
     }
 

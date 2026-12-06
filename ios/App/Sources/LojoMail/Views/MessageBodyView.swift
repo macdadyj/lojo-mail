@@ -21,7 +21,7 @@ struct SelectableMessageBody: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.dataDetectorTypes = []
         view.font = UIFont.preferredFont(forTextStyle: .body)
-        view.textColor = .label
+        view.textColor = Theme.bodyTextUIColor
         view.tintColor = Theme.accentUIColor
         view.linkTextAttributes = [
             .foregroundColor: Theme.accentUIColor,
@@ -39,9 +39,13 @@ struct SelectableMessageBody: UIViewRepresentable {
         context.coordinator.onLink = onLink
         view.accessibilityIdentifier = accessibilityIdentifier
         view.font = UIFont.preferredFont(forTextStyle: .body)
+        view.textColor = Theme.bodyTextUIColor
         let next = MessageBodyText.render(attributed)
-        if view.attributedText.string != next.string {
+        let style = view.traitCollection.userInterfaceStyle
+        if view.attributedText.string != next.string || context.coordinator.appliedStyle != style {
             view.attributedText = next
+            view.textColor = Theme.bodyTextUIColor
+            context.coordinator.appliedStyle = style
             view.invalidateIntrinsicContentSize()
         }
     }
@@ -61,6 +65,7 @@ struct SelectableMessageBody: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var onSelection: (String) -> Void
         var onLink: (URL) -> Void
+        var appliedStyle: UIUserInterfaceStyle = .unspecified
 
         init(onSelection: @escaping (String) -> Void, onLink: @escaping (URL) -> Void) {
             self.onSelection = onSelection
@@ -93,7 +98,12 @@ enum MessageBodyText {
         guard mutable.length > 0 else { return mutable }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = CGFloat(MailReading.bodyLineSpacing)
-        mutable.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: mutable.length))
+        let full = NSRange(location: 0, length: mutable.length)
+        mutable.addAttribute(.paragraphStyle, value: style, range: full)
+        mutable.enumerateAttribute(.link, in: full) { value, range, _ in
+            let color: UIColor = value == nil ? Theme.bodyTextUIColor : Theme.accentUIColor
+            mutable.addAttribute(.foregroundColor, value: color, range: range)
+        }
         return mutable
     }
 }
