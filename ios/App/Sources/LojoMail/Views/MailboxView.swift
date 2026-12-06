@@ -44,7 +44,7 @@ struct MailboxView: View {
                     subject: message.subject,
                     senderName: message.from.name ?? "",
                     senderEmail: message.from.email,
-                    snippet: message.snippet,
+                    snippet: message.snippet.map(MailText.displaySnippet),
                     labels: message.labels,
                     query: parsed
                 )
@@ -127,13 +127,13 @@ struct MailboxView: View {
     private var list: some View {
         List {
             if !model.online {
-                Banner(text: offlineText, systemImage: "wifi.slash", tint: .orange)
+                Banner(text: offlineText, systemImage: "wifi.slash", tint: Theme.warning)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             if model.sendTestMode {
                 Button { model.sendTestMode = false } label: {
-                    Banner(text: "Test mode is on. Sending only goes to \(AppModel.testAddress). Tap to turn it off.", systemImage: "testtube.2", tint: .orange)
+                    Banner(text: "Test mode is on. Sending only goes to \(AppModel.testAddress). Tap to turn it off.", systemImage: "testtube.2", tint: Theme.warning)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("testmode.off")
@@ -142,14 +142,14 @@ struct MailboxView: View {
             }
             if model.keyMismatch {
                 Button { showKeySetup = true } label: {
-                    Banner(text: "The key on this iPhone doesn't match this mailbox, so mail won't open. Tap to replace it.", systemImage: "exclamationmark.lock.fill", tint: .red)
+                    Banner(text: "The key on this iPhone doesn't match this mailbox, so mail won't open. Tap to replace it.", systemImage: "exclamationmark.lock.fill", tint: Theme.danger)
                 }
                 .buttonStyle(.plain)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             } else if model.key == nil && model.keyReadUnavailable {
                 Button { model.restoreAfterForeground() } label: {
-                    Banner(text: "Your envelope key is still in the Keychain. Unlock this iPhone and tap to try again.", systemImage: "lock.fill", tint: .orange)
+                    Banner(text: "Your envelope key is still in the Keychain. Unlock this iPhone and tap to try again.", systemImage: "lock.fill", tint: Theme.warning)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("unlock.retry-keychain")
@@ -457,7 +457,7 @@ struct MailboxView: View {
             } label: {
                 Label("Restore", systemImage: "arrow.uturn.backward")
             }
-            .tint(.green)
+            .tint(Theme.successFill)
             Button {
                 openMessageFilter(conversation)
             } label: {
@@ -653,7 +653,7 @@ struct ConversationRow: View {
                     .font(.body.weight(conversation.unread ? .semibold : .regular))
                     .foregroundStyle(conversation.unread ? .primary : .secondary)
                     .lineLimit(MailReading.subjectLineLimit(accessibilitySize: reading))
-                if let snippet = latest.snippet, !snippet.isEmpty {
+                if let snippet = latest.snippet.map(MailText.displaySnippet), !snippet.isEmpty {
                     Text(snippet)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -669,7 +669,7 @@ struct ConversationRow: View {
             sender: conversation.participants(me: me),
             count: conversation.count,
             subject: conversation.subject,
-            snippet: latest.snippet,
+            snippet: latest.snippet.map(MailText.displaySnippet),
             starred: conversation.starred,
             attachments: conversation.hasAttachments
         ))
@@ -711,10 +711,10 @@ struct ConversationRow: View {
         let priority = latest.ai?.priority
         if conversation.phishy || priority == "now" || showFolder || latest.bulk == true || latest.pgpEncrypted == true {
             FlowLayout {
-                if conversation.phishy { Chip(text: "Possible phishing", systemImage: "exclamationmark.shield.fill", tint: .red) }
-                if priority == "now" { Chip(text: "Now", systemImage: "bolt.fill", tint: .orange) }
-                if latest.pgpEncrypted == true { Chip(text: "OpenPGP", systemImage: "lock.fill", tint: .green) }
-                if latest.bulk == true { Chip(text: "Bulk", systemImage: "megaphone", tint: .secondary) }
+                if conversation.phishy { Chip(text: "Possible phishing", systemImage: "exclamationmark.shield.fill", tint: Theme.danger) }
+                if priority == "now" { Chip(text: "Now", systemImage: "bolt.fill", tint: Theme.warning) }
+                if latest.pgpEncrypted == true { Chip(text: "OpenPGP", systemImage: "lock.fill", tint: Theme.success) }
+                if latest.bulk == true { Chip(text: "Bulk", systemImage: "megaphone", tint: Theme.secondaryText) }
                 if showFolder, let folder = latest.folderValue { Chip(text: folder.title, systemImage: folder.systemImage, tint: Theme.accent) }
             }
             .padding(.top, 2)

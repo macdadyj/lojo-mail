@@ -1,3 +1,4 @@
+import LojoMailCore
 import SwiftUI
 import UserNotifications
 
@@ -5,12 +6,14 @@ import UserNotifications
 struct LojoMailApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(AppearancePreference.storageKey) private var appearanceRaw = AppearancePreference.system.rawValue
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
                 .tint(Theme.accent)
+                .preferredColorScheme(AppearancePreference(rawValue: appearanceRaw)?.preferredColorScheme)
                 .task {
                     UNUserNotificationCenter.current().delegate = model.notificationRouter
                     model.start()
@@ -33,6 +36,17 @@ struct LojoMailApp: App {
         }
         .backgroundTask(.appRefresh(Notifier.refreshTaskId)) {
             await model.backgroundRefresh()
+        }
+    }
+}
+
+extension AppearancePreference {
+    /// `nil` follows the iPhone. Light and Dark override it for this app only.
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 }

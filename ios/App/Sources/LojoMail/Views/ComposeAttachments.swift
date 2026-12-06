@@ -43,7 +43,7 @@ struct ComposeAttachmentsSection: View {
             if let notice = model.attachmentNotice {
                 Label(notice, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.danger)
             }
             if model.loadingAttachments > 0 {
                 HStack(spacing: 10) {
@@ -63,10 +63,10 @@ struct ComposeAttachmentsSection: View {
             if model.hasAttachments {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: min(model.budgetUsage, 1))
-                        .tint(model.overBudget ? .red : model.budgetUsage > 0.85 ? .orange : Theme.accent)
+                        .tint(model.overBudget ? Theme.danger : model.budgetUsage > 0.85 ? Theme.warning : Theme.accent)
                     Text("\(ByteSize.format(model.attachedBytes)) attached · \(model.overBudget ? "over" : "\(ByteSize.format(model.roomLeft)) left of") the \(ByteSize.format(model.budget.maxMessageBytes)) message limit")
                         .font(.caption)
-                        .foregroundStyle(model.overBudget ? .red : .secondary)
+                        .foregroundStyle(model.overBudget ? Theme.danger : Theme.secondaryText)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Message size")

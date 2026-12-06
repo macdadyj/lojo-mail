@@ -3,30 +3,36 @@ import SwiftUI
 import UIKit
 
 enum Theme {
-    /// Teal, a shade lighter in dark mode so body-size text keeps 4.5:1 on grouped cards (#1C1C1E) and a shade
-    /// darker in light mode for the same on white.
-    static let accentUIColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.28, green: 0.76, blue: 0.78, alpha: 1)
-            : UIColor(red: 0.02, green: 0.42, blue: 0.46, alpha: 1)
-    }
+    /// Teal that stays at least 4.5:1 on grouped cards in both schemes. See `MailPalette`.
+    static let accentUIColor = adaptive(MailPalette.accent)
     static let accent = Color(uiColor: accentUIColor)
-    static let unread = Color(red: 0.16, green: 0.47, blue: 0.96)
-    static let star = Color.orange
-    static let danger = Color.red
+    static let bodyTextUIColor = adaptive(MailPalette.bodyText)
+    static let bodyText = Color(uiColor: bodyTextUIColor)
+    static let secondaryText = Color(uiColor: adaptive(MailPalette.secondaryText))
+    static let unread = Color(uiColor: adaptive(MailPalette.unread))
+    static let star = Color(uiColor: adaptive(MailPalette.star))
+    static let danger = Color(uiColor: adaptive(MailPalette.danger))
+    static let dangerFill = Color(uiColor: adaptive(MailPalette.dangerFill))
+    static let successFill = Color(uiColor: adaptive(MailPalette.successFill))
+    static let warning = Color(uiColor: adaptive(MailPalette.warning))
+    static let success = Color(uiColor: adaptive(MailPalette.success))
     /// SI (Super Intelligence). Never labeled "AI" in the interface.
-    static let si = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.72, green: 0.58, blue: 0.98, alpha: 1)
-            : UIColor(red: 0.42, green: 0.28, blue: 0.72, alpha: 1)
-    })
+    static let si = Color(uiColor: adaptive(MailPalette.si))
     static let ai = si
+
+    private static func adaptive(_ color: @escaping (MailPalette.Scheme) -> PaletteColor) -> UIColor {
+        UIColor { traits in
+            let scheme: MailPalette.Scheme = traits.userInterfaceStyle == .dark ? .dark : .light
+            let resolved = color(scheme)
+            return UIColor(red: resolved.red, green: resolved.green, blue: resolved.blue, alpha: 1)
+        }
+    }
 
     static let cardRadius: CGFloat = 18
     static let spring = Animation.spring(duration: 0.34, bounce: 0.12)
 
     static func avatarColor(for email: String) -> Color {
-        let palette: [Color] = [.teal, .indigo, .orange, .pink, .green, .blue, .purple, .brown, .cyan, .mint]
+        let palette: [Color] = MailPalette.avatars.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
         let sum = email.lowercased().unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return palette[sum % palette.count]
     }
@@ -35,7 +41,7 @@ enum Theme {
 struct Chip: View {
     var text: String
     var systemImage: String?
-    var tint: Color = .secondary
+    var tint: Color = Theme.secondaryText
 
     var body: some View {
         HStack(spacing: 4) {
@@ -46,7 +52,7 @@ struct Chip: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .foregroundStyle(tint)
-        .background(tint.opacity(0.14), in: Capsule())
+        .background(tint.opacity(MailPalette.chipOpacity), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -176,7 +182,7 @@ struct StateView: View {
 struct Banner: View {
     var text: String
     var systemImage: String
-    var tint: Color = .secondary
+    var tint: Color = Theme.secondaryText
 
     var body: some View {
         Label(text, systemImage: systemImage)
@@ -185,7 +191,7 @@ struct Banner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(tint.opacity(MailPalette.bannerOpacity), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
     }
 }

@@ -1,0 +1,81 @@
+import XCTest
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+@testable import LojoMailCore
+
+/// WCAG 2.1 contrast for the palette. The ratio is computed here, not trusted from a stub in the app.
+final class ContrastTests: XCTestCase {
+    func testBlackOnWhiteIs21AndAGrayFailsAA() {
+        let black = PaletteColor.black
+        let white = PaletteColor.white
+        XCTAssertEqual(wcag(black, white), 21, accuracy: 0.05)
+        XCTAssertEqual(wcag(black, white), MailPalette.contrast(black, white), accuracy: 0.001)
+        XCTAssertLessThan(wcag(PaletteColor(hex: 0x777777), white), MailPalette.bodyMinimum)
+    }
+
+    func testPaletteMeetsWCAGAAInLightAndDark() {
+        let text: [(String, (MailPalette.Scheme) -> PaletteColor)] = [
+            ("body", MailPalette.bodyText),
+            ("secondary", MailPalette.secondaryText),
+            ("accent", MailPalette.accent),
+            ("si", MailPalette.si),
+            ("danger", MailPalette.danger),
+            ("warning", MailPalette.warning),
+            ("success", MailPalette.success),
+        ]
+        let icons: [(String, (MailPalette.Scheme) -> PaletteColor)] = [
+            ("unread", MailPalette.unread),
+            ("star", MailPalette.star),
+        ]
+        for scheme in MailPalette.Scheme.allCases {
+            let card = MailPalette.card(scheme)
+            let canvas = MailPalette.canvas(scheme)
+            for (name, token) in text {
+                let color = token(scheme)
+                assertRatio(color, card, minimum: 4.5, "\(name) on card \(scheme.rawValue)")
+                assertRatio(color, canvas, minimum: 4.5, "\(name) on canvas \(scheme.rawValue)")
+                let chip = MailPalette.blend(color, opacity: MailPalette.chipOpacity, on: card)
+                assertRatio(color, chip, minimum: 4.5, "\(name) chip \(scheme.rawValue)")
+                let banner = MailPalette.blend(color, opacity: MailPalette.bannerOpacity, on: card)
+                assertRatio(color, banner, minimum: 4.5, "\(name) banner \(scheme.rawValue)")
+            }
+            for (name, token) in [("danger", MailPalette.danger), ("warning", MailPalette.warning), ("success", MailPalette.success)] {
+                let color = token(scheme)
+                let alert = MailPalette.blend(color, opacity: MailPalette.alertOpacity, on: card)
+                assertRatio(color, alert, minimum: 4.5, "\(name) alert \(scheme.rawValue)")
+            }
+            for (name, token) in icons {
+                let color = token(scheme)
+                assertRatio(color, card, minimum: 3, "\(name) on card \(scheme.rawValue)")
+                assertRatio(color, canvas, minimum: 3, "\(name) on canvas \(scheme.rawValue)")
+            }
+            assertRatio(MailPalette.onDangerFill, MailPalette.dangerFill(scheme), minimum: 4.5, "white on danger fill \(scheme.rawValue)")
+            assertRatio(MailPalette.onDangerFill, MailPalette.successFill(scheme), minimum: 4.5, "white on success fill \(scheme.rawValue)")
+            for avatar in MailPalette.avatars {
+                assertRatio(PaletteColor.white, avatar, minimum: 4.5, "avatar \(avatar.hex) \(scheme.rawValue)")
+            }
+        }
+    }
+
+    private func assertRatio(_ foreground: PaletteColor, _ background: PaletteColor, minimum: Double, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let ratio = wcag(foreground, background)
+        XCTAssertEqual(ratio, MailPalette.contrast(foreground, background), accuracy: 0.001, name, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(ratio, minimum, "\(name) is \(String(format: "%.2f", ratio)):1", file: file, line: line)
+    }
+
+    /// WCAG 2 relative luminance and contrast ratio for sRGB components in 0...1.
+    private func wcag(_ foreground: PaletteColor, _ background: PaletteColor) -> Double {
+        func channel(_ value: Double) -> Double {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ color: PaletteColor) -> Double {
+            0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+        }
+        let lighter = max(luminance(foreground), luminance(background))
+        let darker = min(luminance(foreground), luminance(background))
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+}

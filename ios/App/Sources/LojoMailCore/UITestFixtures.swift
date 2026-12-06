@@ -14,6 +14,8 @@ public enum UITestFixtures {
     public static let notesAttachmentId = "att_uitest_notes"
     public static let draftId = "drf_uitest_queue"
     public static let sentDraftId = "drf_uitest_sent"
+    public static let htmlThreadId = "thr_uitest_html"
+    public static let htmlMessageId = "msg_uitest_html"
 
     public static func session() -> Session {
         Session(sessionToken: "hs_uitest.fixture", expiresAt: "2099-01-01T00:00:00.000Z")
@@ -26,12 +28,37 @@ public enum UITestFixtures {
     }
 
     public static func inbox() throws -> [Message] {
-        try decodeMessages("""
+        var messages = try decodeMessages("""
         [
           {"id":"msg_uitest_gate","threadId":"thr_uitest_gate","folder":"inbox","origin":"inbound","from":{"email":"ada@example.com","name":"Ada"},"to":[{"email":"lojo@cyberphysical.us"},{"email":"bea@example.com"}],"cc":[{"email":"ada@example.com"},{"email":"copy@example.com"}],"subject":"Gate sensor","date":"2026-10-15T14:05:00.000Z","snippet":"The north gate is back online.","unread":true,"labels":[],"attachments":[{"id":"att_uitest","filename":"gate.jpg","contentType":"image/jpeg","size":24000},{"id":"att_uitest_notes","filename":"Gate notes.txt","contentType":"text/plain","size":17}],"bulk":false,"pgpEncrypted":false,"ai":{"priority":"later","phishingScore":0},"locked":false,"text":"The north gate is back online. No action needed.","verdicts":{"dmarc":"pass","spf":"pass","dkim":"pass"}},
           {"id":"msg_uitest_news","threadId":"thr_uitest_news","folder":"inbox","origin":"inbound","from":{"email":"news@northwind.example","name":"Northwind"},"to":[{"email":"lojo@cyberphysical.us"}],"subject":"Weekly notes","date":"2026-10-14T09:00:00.000Z","snippet":"This week's newsletter.","unread":false,"labels":[],"attachments":[],"locked":false,"text":"This week's newsletter from Northwind."}
         ]
         """)
+        messages.append(htmlMessage())
+        return messages
+    }
+
+    /// Promotional HTML in the text and html parts, the shape of the Dec 2026 report.
+    private static func htmlMessage() -> Message {
+        Message(
+            id: htmlMessageId,
+            threadId: htmlThreadId,
+            folder: "inbox",
+            origin: "inbound",
+            from: Address(name: "Roman Catholic Gear", email: "gearup@romancatholicgear.com"),
+            to: [Address(email: "lojo@cyberphysical.us")],
+            subject: "Now live: The Holy Family Combat Rosary",
+            date: "2026-12-05T18:00:00.000Z",
+            snippet: "Now live: The Holy Family Combat Rosary",
+            unread: false,
+            labels: ["church"],
+            bulk: true,
+            verdicts: Verdicts(spam: "PASS", virus: "PASS", spf: "pass", dkim: "pass", dmarc: "pass"),
+            locked: true,
+            text: HTMLBody.gearPromoFixture,
+            html: HTMLBody.gearPromoFixture,
+            attachments: []
+        )
     }
 
     public static func sent() throws -> [Message] {
@@ -113,8 +140,21 @@ public enum UITestFixtures {
     }()
 
     public static func body(for message: Message) -> SealedBody {
-        SealedBody(
+        if message.id == htmlMessageId {
+            return SealedBody(
+                text: HTMLBody.gearPromoFixture,
+                html: HTMLBody.gearPromoFixture,
+                ai: SealedBody.AI(
+                    summary: "The Holy Family Combat Rosary is now live.",
+                    threadSummary: "Roman Catholic Gear announced the Holy Family Combat Rosary.",
+                    actionItems: [],
+                    phishingReasons: []
+                )
+            )
+        }
+        return SealedBody(
             text: message.text ?? message.snippet ?? "",
+            html: message.html,
             ai: SealedBody.AI(summary: "The north gate is back online.", threadSummary: "Ada reported the gate is working.", actionItems: [ActionItem(text: "None")], phishingReasons: [])
         )
     }

@@ -51,7 +51,7 @@ struct SiFilterView: View {
     private func proposals(_ screen: SiFilterScreen) -> some View {
         List {
             if screen.killSwitch {
-                Banner(text: "SI filters are stopped. Release the switch in Settings to apply anything.", systemImage: "hand.raised.fill", tint: .orange)
+                Banner(text: "SI filters are stopped. Release the switch in Settings to apply anything.", systemImage: "hand.raised.fill", tint: Theme.warning)
                     .listRowSeparator(.hidden)
             }
             Section {
@@ -182,7 +182,7 @@ struct BlockedSendersView: View {
 
     var body: some View {
         List {
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Theme.danger) }
             if blocked.isEmpty && !loading {
                 Text("No blocked senders or domains. SI can block one from Filter with SI. New mail from a block goes to Trash, and you can restore it.")
                     .font(.footnote)

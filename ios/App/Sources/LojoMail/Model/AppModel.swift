@@ -698,7 +698,7 @@ final class AppModel {
     func openBodies(_ messages: [Message]) async {
         guard let key else {
             for message in messages where message.locked && bodies[message.id] == nil { bodies[message.id] = .locked }
-            for message in messages where !message.locked { bodies[message.id] = .opened(SealedBody(text: message.text ?? "")) }
+            for message in messages where !message.locked { bodies[message.id] = .opened(listedBody(message)) }
             return
         }
         let api = api
@@ -706,7 +706,7 @@ final class AppModel {
             for message in messages {
                 if case .opened = bodies[message.id] { continue }
                 if !message.locked {
-                    bodies[message.id] = .opened(SealedBody(text: message.text ?? ""))
+                    bodies[message.id] = .opened(listedBody(message))
                     continue
                 }
                 let id = message.id
@@ -726,9 +726,17 @@ final class AppModel {
 
     func bodyText(_ message: Message) -> String? {
         guard case .opened(let body) = bodies[message.id] else { return nil }
-        if !body.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return body.text }
-        if let html = body.html, !html.isEmpty { return MailText.plainText(fromHTML: html) }
-        return ""
+        return HTMLBody.plainText(text: body.text, html: body.html)
+    }
+
+    /// HTML to draw for an opened message. Nil keeps the plain-text reader.
+    func bodyHTML(_ message: Message) -> String? {
+        guard case .opened(let body) = bodies[message.id] else { return nil }
+        return HTMLBody.renderSource(text: body.text, html: body.html)
+    }
+
+    private func listedBody(_ message: Message) -> SealedBody {
+        SealedBody(text: message.text ?? "", html: message.html)
     }
 
     /// Text and links of an opened message, as the web app's reader draws them (HTML preferred, nothing remote loaded).
@@ -801,7 +809,7 @@ final class AppModel {
             senderName: message.from.name ?? "",
             senderEmail: message.from.email,
             subject: message.subject,
-            snippet: message.snippet,
+            snippet: message.snippet.map(MailText.displaySnippet),
             body: source,
             choice: choice,
             attachments: files
@@ -940,7 +948,7 @@ final class AppModel {
         if launch.uiTest {
             let q = query.lowercased()
             return folders.values.flatMap(\.messages).filter {
-                $0.subject.lowercased().contains(q) || $0.from.email.lowercased().contains(q) || ($0.snippet ?? "").lowercased().contains(q)
+                $0.subject.lowercased().contains(q) || $0.from.email.lowercased().contains(q) || MailText.displaySnippet($0.snippet ?? "").lowercased().contains(q)
             }
         }
         return try await call { try await $0.search(query) }

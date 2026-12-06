@@ -127,11 +127,18 @@ public enum MailText {
         text = text.replacingOccurrences(of: "</(p|div|tr|li|h[1-6])>", with: "\n", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<li[^>]*>", with: "• ", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"]
-        for (entity, value) in entities { text = text.replacingOccurrences(of: entity, with: value) }
+        text = HTMLEntities.decode(text).replacingOccurrences(of: "\u{00AD}", with: "")
         text = text.replacingOccurrences(of: "[ \\t]+\n", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Inbox and collapsed-message preview. Strips tags when the snippet is HTML and decodes entities either way.
+    public static func displaySnippet(_ raw: String) -> String {
+        let stripped = raw.contains("<") ? plainText(fromHTML: raw) : HTMLEntities.decode(raw)
+        let readable = stripped.replacingOccurrences(of: "\u{00AD}", with: "")
+        let flat = readable.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return flat.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

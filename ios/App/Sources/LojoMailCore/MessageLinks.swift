@@ -172,35 +172,7 @@ public enum MessageLinks {
     }
 
     private static func decodeEntities(_ value: String) -> String {
-        guard value.contains("&"), let regex = try? NSRegularExpression(pattern: "&(#x?[0-9a-fA-F]+|[a-zA-Z]+);") else { return value }
-        let ns = value as NSString
-        var out = ""
-        var last = 0
-        for match in regex.matches(in: value, range: NSRange(location: 0, length: ns.length)) {
-            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
-            let entity = ns.substring(with: match.range)
-            let body = ns.substring(with: match.range(at: 1)).lowercased()
-            switch body {
-            case "amp": out += "&"
-            case "lt": out += "<"
-            case "gt": out += ">"
-            case "quot": out += "\""
-            case "apos", "#39": out += "'"
-            case "nbsp": out += " "
-            default: out += numericEntity(body) ?? entity
-            }
-            last = match.range.location + match.range.length
-        }
-        out += ns.substring(from: last)
-        return out
-    }
-
-    private static func numericEntity(_ body: String) -> String? {
-        guard body.hasPrefix("#") else { return nil }
-        let hex = body.hasPrefix("#x")
-        guard let code = UInt32(body.dropFirst(hex ? 2 : 1), radix: hex ? 16 : 10), code > 0, code <= 0x10ffff,
-              !(0xd800...0xdfff).contains(code), let scalar = Unicode.Scalar(code) else { return nil }
-        return String(Character(scalar))
+        HTMLEntities.decode(value)
     }
 
     private struct Tag {
@@ -295,6 +267,10 @@ public enum MessageLinks {
         while i < s.count {
             if starts(s, i, "<!--") {
                 i = find("-->", in: s, from: i + 4).map { $0 + 3 } ?? s.count
+                continue
+            }
+            if starts(s, i, "<!") {
+                i = (s[i...].firstIndex(of: ">").map { $0 + 1 }) ?? s.count
                 continue
             }
             if s[i] != "<" {

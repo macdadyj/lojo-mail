@@ -240,6 +240,46 @@ final class MailUITests: XCTestCase {
         shot(app, "after-sign-in")
     }
 
+    func testAppearanceSettingOffersSystemLightAndDark() {
+        let app = launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 8))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 6))
+        let picker = app.descendants(matching: .any)["settings.appearance"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 4), "Appearance control is missing from Settings")
+        XCTAssertTrue(app.buttons["System"].exists)
+        XCTAssertTrue(app.buttons["Light"].exists)
+        XCTAssertTrue(app.buttons["Dark"].exists)
+    }
+
+    func testHtmlMessageRendersInLightAndDark() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+            shot(app, "inbox-\(appearance)")
+            let row = matching(app, "mail.row.thr_uitest_html")
+            XCTAssertTrue(row.waitForExistence(timeout: 6), "HTML fixture is missing from the inbox")
+            row.tap()
+            let bodyId = "mail.message.body.msg_uitest_html"
+            let body = app.descendants(matching: .any)[bodyId]
+            XCTAssertTrue(reveal(body, in: app, swipes: 8), "\(appearance): HTML message body is missing")
+            XCTAssertFalse(app.textViews[bodyId].exists, "\(appearance): HTML was shown as a text view")
+            let web = app.webViews[bodyId]
+            if !web.waitForExistence(timeout: 4) {
+                _ = app.webViews.firstMatch.waitForExistence(timeout: 4)
+            }
+            XCTAssertTrue(web.exists || app.webViews.firstMatch.exists, "\(appearance): HTML should render in a web view")
+            let promo = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Holy Family Combat Rosary")).firstMatch
+            XCTAssertTrue(promo.waitForExistence(timeout: 12), "\(appearance): rosary text was not visible. body=\(body.label)")
+            XCTAssertFalse(promo.label.contains("<!DOCTYPE"), promo.label)
+            XCTAssertFalse(promo.label.contains("&shy;"), promo.label)
+            let source = NSPredicate(format: "label CONTAINS '<!DOCTYPE' OR label CONTAINS '&shy;' OR value CONTAINS '<!DOCTYPE' OR value CONTAINS '&shy;'")
+            XCTAssertEqual(app.descendants(matching: .any).matching(source).count, 0)
+            shot(app, "html-message-\(appearance)")
+            app.terminate()
+        }
+    }
+
     func testToolbarFilterWithSI() {
         let app = launch()
         XCTAssertTrue(app.buttons["si.filter"].waitForExistence(timeout: 8))
@@ -359,9 +399,11 @@ final class MailUITests: XCTestCase {
         dismissShareSheet(app)
     }
 
-    private func launch(extra: [String] = []) -> XCUIApplication {
+    private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-LojoMailUITest"] + extra
+        var args = ["-LojoMailUITest"] + extra
+        if let appearance { args += ["-lojoAppearance", appearance] }
+        app.launchArguments = args
         app.launch()
         return app
     }
