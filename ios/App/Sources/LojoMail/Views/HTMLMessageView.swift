@@ -65,8 +65,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         view.scrollView.bounces = false
         view.scrollView.backgroundColor = .clear
         view.allowsLinkPreview = false
-        view.isAccessibilityElement = true
-        view.accessibilityTraits = .staticText
+        // A label on the web view is what UI tests and VoiceOver read. Leaving it as a
+        // container (not a single accessibility element) keeps the WebKit element type.
+        view.isAccessibilityElement = false
         view.accessibilityLabel = "Loading message"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
@@ -86,6 +87,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         let key = "\(scheme.rawValue)\n\(html)"
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
+        context.coordinator.allowedDocumentLoad = false
         let document = HTMLDocument.document(wrapping: html)
         let coordinator = context.coordinator
         WKContentRuleListStore.default().compileContentRuleList(
@@ -117,6 +119,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var onFailure: () -> Void
         var plainText = ""
         var loadedKey: String?
+        var allowedDocumentLoad = false
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -130,7 +133,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if navigationAction.navigationType == .other, Self.allowsInitialLoad(navigationAction.request.url) {
+            // The first non-link load is the document from loadHTMLString. Its URL scheme
+            // varies by iOS release (about:blank, applewebdata, or none). Later loads are cancelled.
+            if !allowedDocumentLoad, Self.allowsInitialLoad(navigationAction.request.url) {
+                allowedDocumentLoad = true
                 decisionHandler(.allow)
                 return
             }
@@ -171,12 +177,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
         }
 
-        /// `loadHTMLString` uses about:blank or applewebdata. Anything else, including http(s), is cancelled.
+        /// Remote http(s) and javascript URLs are refused. Every other scheme is the local document.
         private static func allowsInitialLoad(_ url: URL?) -> Bool {
             guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return true }
             switch scheme {
-            case "about", "applewebdata", "data": return true
-            default: return false
+            case "http", "https", "javascript": return false
+            default: return true
             }
         }
 

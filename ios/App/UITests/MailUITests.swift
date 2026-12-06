@@ -260,16 +260,19 @@ final class MailUITests: XCTestCase {
             let row = matching(app, "mail.row.thr_uitest_html")
             XCTAssertTrue(row.waitForExistence(timeout: 6), "HTML fixture is missing from the inbox")
             row.tap()
-            XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 8), "\(appearance): HTML should render in a web view")
-            let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_html"]
-            XCTAssertTrue(body.waitForExistence(timeout: 8))
-            let shown = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label CONTAINS %@", "Holy Family Combat Rosary"),
-                object: body
-            )
-            XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 12), .completed, "\(appearance) body was \(body.label)")
-            XCTAssertFalse(body.label.contains("<!DOCTYPE"), body.label)
-            XCTAssertFalse(body.label.contains("&shy;"), body.label)
+            let bodyId = "mail.message.body.msg_uitest_html"
+            let body = app.descendants(matching: .any)[bodyId]
+            XCTAssertTrue(reveal(body, in: app, swipes: 8), "\(appearance): HTML message body is missing")
+            XCTAssertFalse(app.textViews[bodyId].exists, "\(appearance): HTML was shown as a text view")
+            let web = app.webViews[bodyId]
+            if !web.waitForExistence(timeout: 4) {
+                _ = app.webViews.firstMatch.waitForExistence(timeout: 4)
+            }
+            XCTAssertTrue(web.exists || app.webViews.firstMatch.exists, "\(appearance): HTML should render in a web view")
+            let promo = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Holy Family Combat Rosary")).firstMatch
+            XCTAssertTrue(promo.waitForExistence(timeout: 12), "\(appearance): rosary text was not visible. body=\(body.label)")
+            XCTAssertFalse(promo.label.contains("<!DOCTYPE"), promo.label)
+            XCTAssertFalse(promo.label.contains("&shy;"), promo.label)
             let source = NSPredicate(format: "label CONTAINS '<!DOCTYPE' OR label CONTAINS '&shy;' OR value CONTAINS '<!DOCTYPE' OR value CONTAINS '&shy;'")
             XCTAssertEqual(app.descendants(matching: .any).matching(source).count, 0)
             shot(app, "html-message-\(appearance)")
