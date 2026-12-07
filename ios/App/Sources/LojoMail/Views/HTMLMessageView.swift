@@ -59,7 +59,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         config.defaultWebpagePreferences = preferences
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = HTMLWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -329,29 +329,54 @@ private struct LinkBox {
 
 /// A clear control over one anchor. WebKit does not turn an accessibility tap into a navigation
 /// while page JavaScript is off, so the tap is handled here and still goes through the link guard.
+/// WKWebView's own hit testing can ignore controls placed over the page. These anchors have to win
+/// so a tap reaches the link guard while page JavaScript stays off.
+private final class HTMLWebView: WKWebView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        for subview in subviews.reversed() {
+            guard let control = subview as? HTMLLinkControl, control.isUserInteractionEnabled, !control.isHidden else { continue }
+            let local = control.convert(point, from: self)
+            if control.point(inside: local, with: event) {
+                return control
+            }
+        }
+        return super.hitTest(point, with: event)
+    }
+}
+
 private final class HTMLLinkControl: UIControl {
     var url: URL?
     var onTap: ((URL) -> Void)?
+    private var armed = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isAccessibilityElement = true
         accessibilityTraits = .link
         backgroundColor = .clear
-        addTarget(self, action: #selector(fire), for: .touchUpInside)
+        isUserInteractionEnabled = true
     }
 
     required init?(coder: NSCoder) {
         nil
     }
 
-    @objc private func fire() {
-        guard let url else { return }
-        onTap?(url)
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        fire()
     }
 
     override func accessibilityActivate() -> Bool {
         fire()
         return true
+    }
+
+    private func fire() {
+        guard !armed, let url else { return }
+        armed = true
+        onTap?(url)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.armed = false
+        }
     }
 }
