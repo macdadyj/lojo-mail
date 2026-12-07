@@ -35,29 +35,25 @@ final class MailUITests: XCTestCase {
         let send = app.buttons["compose.send"]
         XCTAssertTrue(send.waitForExistence(timeout: 4))
         send.tap()
-        let confirm = app.buttons["Send to these addresses"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 6), "The confirm button did not appear")
-        let cancel = cancelButton(app)
-        XCTAssertTrue(cancel.waitForExistence(timeout: 4), "Cancel did not appear")
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 6), "The confirmation did not appear")
+        let confirm = alert.buttons["Send to these addresses"]
+        let cancel = alert.buttons["Cancel"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 2), "The confirm button did not appear")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2), "Cancel did not appear")
         cancel.tap()
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
         XCTAssertTrue(banners.firstMatch.exists)
         XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
         XCTAssertFalse(app.staticTexts["Sent"].exists)
 
         send.tap()
-        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        XCTAssertTrue(alert.waitForExistence(timeout: 6))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 2))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
         shot(app, "after-assistant-recipient-confirm")
-    }
-
-    /// The confirmation's Cancel button has no identifier. A label lookup stays on the system button.
-    private func cancelButton(_ app: XCUIApplication) -> XCUIElement {
-        let labeled = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
-        if labeled.exists { return labeled }
-        return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
     }
 
     private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {

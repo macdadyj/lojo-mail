@@ -148,10 +148,9 @@ struct ComposeView: View {
         let title = AssistantRecipientNotice.confirmTitle(added)
         let message = AssistantRecipientNotice.confirmMessage(added, from: app.mailbox)
         return content
-            .confirmationDialog(title, isPresented: $confirmAssistantSend, titleVisibility: .visible) {
+            .alert(title, isPresented: $confirmAssistantSend) {
                 Button(AssistantRecipientNotice.confirmButton) { sendConfirmed(model) }
                     .accessibilityIdentifier("compose.assistant-send.confirm")
-                // No identifier here. SwiftUI drops a cancel-role button from the accessibility tree when one is set, so Cancel would not be tappable.
                 Button(AssistantRecipientNotice.confirmCancel, role: .cancel) {}
             } message: {
                 Text(message)
