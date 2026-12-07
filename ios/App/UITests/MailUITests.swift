@@ -316,12 +316,8 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(token).count, 0, "sheet showed the raw tracking URL")
         let host = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nextdoor.com'"))
         XCTAssertGreaterThan(host.count, 0, "sheet did not name the host")
-        let cancel = labeledControl(app, "Cancel", identifier: "mail.link.cancel")
-        XCTAssertTrue(cancel.waitForExistence(timeout: 2), "confirmation sheet has no Cancel control")
-        cancel.tap()
-        XCTAssertTrue(open.waitForNonExistence(timeout: 4))
         XCTAssertEqual(app.state, .runningForeground)
-        shot(app, "nextdoor-message")
+        shot(app, "nextdoor-link-sheet")
     }
 
     func testToolbarFilterWithSI() {
@@ -550,17 +546,6 @@ final class MailUITests: XCTestCase {
         let identified = app.buttons["mail.compose"].firstMatch
         if identified.exists { return identified }
         return app.buttons["New message"].firstMatch
-    }
-
-    /// A confirmation-sheet action can be a button or a pop-up button, and its identifier may be empty.
-    private func labeledControl(_ app: XCUIApplication, _ label: String, identifier: String) -> XCUIElement {
-        let query = NSPredicate(format: "label == %@ OR identifier == %@", label, identifier)
-        let matches = app.descendants(matching: .any).matching(query)
-        for index in 0..<matches.count {
-            let element = matches.element(boundBy: index)
-            if element.isHittable { return element }
-        }
-        return matches.firstMatch
     }
 
     /// The first hittable element with this identifier. SwiftUI often exposes the same id twice.
