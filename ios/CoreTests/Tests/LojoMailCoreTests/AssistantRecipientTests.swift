@@ -51,6 +51,31 @@ final class AssistantRecipientTests: XCTestCase {
         XCTAssertEqual(fields.changed(comparedTo: edited), ["recipients (Cc)", "recipients (Bcc)"])
     }
 
+    func testToolbarAndFormSendShareTheAssistantConfirmation() {
+        let added = ["quoted-spy@outside.example", "blind-spy@outside.example"]
+        XCTAssertEqual(AssistantRecipientNotice.confirmation(for: added), .assistantAdded)
+        XCTAssertEqual(AssistantRecipientNotice.confirmation(for: []), .ordinary)
+        let stillThere = DraftFields(
+            to: "ada@example.com",
+            cc: "quoted-spy@outside.example",
+            bcc: "blind-spy@outside.example",
+            subject: "Re",
+            text: "Hi"
+        )
+        XCTAssertEqual(
+            AssistantRecipientNotice.confirmation(for: AssistantRecipientNotice.stillPresent(added, in: stillThere)),
+            .assistantAdded
+        )
+        var cleared = stillThere
+        cleared.cc = ""
+        cleared.bcc = ""
+        XCTAssertEqual(
+            AssistantRecipientNotice.confirmation(for: AssistantRecipientNotice.stillPresent(added, in: cleared)),
+            .ordinary
+        )
+        XCTAssertEqual(AssistantRecipientNotice.confirmCancel, "Cancel")
+    }
+
     func testConfirmNamesTheAddressesAndCancelIsTheDismissal() {
         let addresses = ["quoted-spy@outside.example"]
         XCTAssertEqual(AssistantRecipientNotice.confirmButton, "Send to these addresses")

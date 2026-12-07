@@ -39,7 +39,7 @@ struct ComposeView: View {
             }
             if app.launch.screen == .sendconfirm, let model, !model.fields.toList.isEmpty {
                 if model.fields.subject.isEmpty { model.fields.subject = "LOJO Mail iOS test" }
-                confirmSend = true
+                presentSend(AssistantRecipientNotice.confirmation(for: model.pendingAssistantRecipients))
             }
         }
     }
@@ -440,11 +440,19 @@ struct ComposeView: View {
         }
     }
 
+    /// The form button and the toolbar paper plane both come here. Neither sends on its own.
     private func beginSend(_ model: ComposeModel) {
         focus = nil
-        if model.pendingAssistantRecipients.isEmpty {
+        presentSend(AssistantRecipientNotice.confirmation(for: model.pendingAssistantRecipients))
+    }
+
+    private func presentSend(_ confirmation: ComposeSendConfirmation) {
+        switch confirmation {
+        case .ordinary:
+            confirmAssistantSend = false
             confirmSend = true
-        } else {
+        case .assistantAdded:
+            confirmSend = false
             confirmAssistantSend = true
         }
     }

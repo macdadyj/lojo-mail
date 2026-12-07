@@ -1,10 +1,23 @@
 import Foundation
 
+/// Which confirmation a send control must show. The form button and the toolbar paper plane both use this.
+public enum ComposeSendConfirmation: Equatable, Sendable {
+    /// No assistant-added address is still on the draft.
+    case ordinary
+    /// Names the assistant-added addresses. Cancel does not send.
+    case assistantAdded
+}
+
 /// Copy and checks for a reply draft that includes an address SI or an assistant added.
 /// The address stays on the draft. Sending it needs a separate confirmation, and Cancel is the dismissal.
 public enum AssistantRecipientNotice {
     public static let confirmButton = "Send to these addresses"
     public static let confirmCancel = "Cancel"
+
+    /// Empty means the ordinary send dialog. Any address still on the draft means the assistant confirmation.
+    public static func confirmation(for assistantAdded: [String]) -> ComposeSendConfirmation {
+        assistantAdded.isEmpty ? .ordinary : .assistantAdded
+    }
 
     /// The server flag, plus any recipient stored with origin `assistant`. Order follows the flag, then To, Cc, Bcc.
     public static func flagged(_ view: DraftView) -> [String] {
