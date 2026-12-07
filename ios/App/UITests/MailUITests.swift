@@ -43,11 +43,17 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 2), "Cancel did not appear")
         cancel.tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(banners.firstMatch.exists)
         XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
         XCTAssertFalse(app.staticTexts["Sent"].exists)
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<6 where !banners.firstMatch.exists {
+            if list.exists { list.swipeDown() } else { app.swipeDown() }
+        }
+        XCTAssertTrue(banners.firstMatch.waitForExistence(timeout: 2), "Cancel removed the warning")
 
-        send.tap()
+        let sendAgain = revealIdentifier(app, "compose.send")
+        XCTAssertEqual(sendAgain.count, 1)
+        sendAgain.firstMatch.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 6))
         XCTAssertTrue(confirm.waitForExistence(timeout: 2))
         confirm.tap()
