@@ -44,19 +44,22 @@ struct ComposeView: View {
         }
     }
 
-    @ViewBuilder
     private func form(_ model: ComposeModel) -> some View {
+        assistantDialog(otherDialogs(formChrome(formBody(model), model), model), model)
+    }
+
+    @ViewBuilder
+    private func formBody(_ model: ComposeModel) -> some View {
         @Bindable var model = model
+        let added = model.pendingAssistantRecipients
+        let banner = AssistantRecipientNotice.banner(added, writer: model.draft?.origin.writer ?? "An assistant")
         Form {
-            if !model.pendingAssistantRecipients.isEmpty {
+            if !added.isEmpty {
                 Section {
-                    Label(
-                        AssistantRecipientNotice.banner(model.pendingAssistantRecipients, writer: model.draft?.origin.writer ?? "An assistant"),
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(Theme.warning)
-                    .accessibilityIdentifier("compose.assistant-recipients")
+                    Label(banner, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.warning)
+                        .accessibilityIdentifier("compose.assistant-recipients")
                 }
             }
             if let draft = model.draft {
@@ -99,72 +102,88 @@ struct ComposeView: View {
                 sendFields(model)
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .toolbar { keyboardFields }
-        .navigationTitle(title(model))
-        .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(model.dirty && !model.closed)
-        .toolbar { toolbar(model) }
-        .overlay { if model.busy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
-        .confirmationDialog(sendQuestion(model), isPresented: $confirmSend, titleVisibility: .visible) {
-            Button("Send now") { sendConfirmed(model) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This sends real email from \(app.mailbox)\(model.fields.pgp == .off ? " in plain text" : ""). Subject: \(model.fields.subject.isEmpty ? "(none)" : model.fields.subject)\(attachmentSummary(model))")
-        }
-        .confirmationDialog(AssistantRecipientNotice.confirmTitle(model.pendingAssistantRecipients), isPresented: $confirmAssistantSend, titleVisibility: .visible) {
-            Button(AssistantRecipientNotice.confirmButton) { sendConfirmed(model) }
-                .accessibilityIdentifier("compose.assistant-send.confirm")
-            Button(AssistantRecipientNotice.confirmCancel, role: .cancel) {}
-                .accessibilityIdentifier("compose.assistant-send.cancel")
-        } message: {
-            Text(AssistantRecipientNotice.confirmMessage(model.pendingAssistantRecipients, from: app.mailbox))
-        }
-        .photosPicker(isPresented: $pickPhotos, selection: $photoItems, maxSelectionCount: max(1, model.budget.maxFiles - model.serverAttachments.count - model.attachments.count), matching: .images, preferredItemEncoding: .compatible)
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
-            photoItems = []
-            Task { await addPhotos(items, to: model) }
-        }
-        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): addFiles(urls, to: model)
-            case .failure(let failure): model.attachmentNotice = failure.localizedDescription
+    }
+
+    private func formChrome<V: View>(_ content: V, _ model: ComposeModel) -> some View {
+        content
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar { keyboardFields }
+            .navigationTitle(title(model))
+            .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(model.dirty && !model.closed)
+            .toolbar { toolbar(model) }
+            .overlay { if model.busy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+            .photosPicker(isPresented: $pickPhotos, selection: $photoItems, maxSelectionCount: max(1, model.budget.maxFiles - model.serverAttachments.count - model.attachments.count), matching: .images, preferredItemEncoding: .compatible)
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                photoItems = []
+                Task { await addPhotos(items, to: model) }
             }
-        }
-        .fullScreenCover(isPresented: $takePhoto) {
-            CameraPicker { image in addCameraPhoto(image, to: model) }
-                .ignoresSafeArea()
-        }
-        .confirmationDialog("Keep this draft?", isPresented: $confirmClose, titleVisibility: .visible) {
-            Button("Save draft") { Task { await model.saveDraft(); if model.error == nil { dismiss() } } }
-            Button("Save to approval queue") { Task { await model.saveToApprovalQueue(); if model.error == nil { dismiss() } } }
-            Button("Close without saving", role: .destructive) { dismiss() }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            if model.hasAttachments {
-                Text("Saving uploads the attachments to the draft with the text.")
-            }
-        }
-        .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard draft", role: .destructive) {
-                Task {
-                    if await model.discard() {
-                        await app.refreshDrafts()
-                        dismiss()
-                    }
+            .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls): addFiles(urls, to: model)
+                case .failure(let failure): model.attachmentNotice = failure.localizedDescription
                 }
             }
-        } message: {
-            Text("It is marked discarded on the server and leaves the approval queue.")
-        }
-        .alert("Rewrite with SI", isPresented: $askCustom) {
-            TextField("Instruction", text: $customInstruction)
-            Button("Rewrite") { Task { await model.rewrite(customInstruction) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("SI rewrites the draft. It stays a draft until you approve it.")
-        }
+            .fullScreenCover(isPresented: $takePhoto) {
+                CameraPicker { image in addCameraPhoto(image, to: model) }
+                    .ignoresSafeArea()
+            }
+    }
+
+    private func assistantDialog<V: View>(_ content: V, _ model: ComposeModel) -> some View {
+        let added = model.pendingAssistantRecipients
+        let title = AssistantRecipientNotice.confirmTitle(added)
+        let message = AssistantRecipientNotice.confirmMessage(added, from: app.mailbox)
+        return content
+            .confirmationDialog(title, isPresented: $confirmAssistantSend, titleVisibility: .visible) {
+                Button(AssistantRecipientNotice.confirmButton) { sendConfirmed(model) }
+                    .accessibilityIdentifier("compose.assistant-send.confirm")
+                Button(AssistantRecipientNotice.confirmCancel, role: .cancel) {}
+                    .accessibilityIdentifier("compose.assistant-send.cancel")
+            } message: {
+                Text(message)
+            }
+    }
+
+    private func otherDialogs<V: View>(_ content: V, _ model: ComposeModel) -> some View {
+        let ordinary = "This sends real email from \(app.mailbox)\(model.fields.pgp == .off ? " in plain text" : ""). Subject: \(model.fields.subject.isEmpty ? "(none)" : model.fields.subject)\(attachmentSummary(model))"
+        return content
+            .confirmationDialog(sendQuestion(model), isPresented: $confirmSend, titleVisibility: .visible) {
+                Button("Send now") { sendConfirmed(model) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(ordinary)
+            }
+            .confirmationDialog("Keep this draft?", isPresented: $confirmClose, titleVisibility: .visible) {
+                Button("Save draft") { Task { await model.saveDraft(); if model.error == nil { dismiss() } } }
+                Button("Save to approval queue") { Task { await model.saveToApprovalQueue(); if model.error == nil { dismiss() } } }
+                Button("Close without saving", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                if model.hasAttachments {
+                    Text("Saving uploads the attachments to the draft with the text.")
+                }
+            }
+            .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard draft", role: .destructive) {
+                    Task {
+                        if await model.discard() {
+                            await app.refreshDrafts()
+                            dismiss()
+                        }
+                    }
+                }
+            } message: {
+                Text("It is marked discarded on the server and leaves the approval queue.")
+            }
+            .alert("Rewrite with SI", isPresented: $askCustom) {
+                TextField("Instruction", text: $customInstruction)
+                Button("Rewrite") { Task { await model.rewrite(customInstruction) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("SI rewrites the draft. It stays a draft until you approve it.")
+            }
     }
 
     private func recipientFields(_ model: ComposeModel) -> some View {

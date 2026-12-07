@@ -30,8 +30,10 @@ final class ReviewQueueTests: XCTestCase {
 
     func testFixtureQueueMatchesTheRuleAndSaysSI() throws {
         let views = try UITestFixtures.drafts()
-        XCTAssertEqual(ReviewQueue.count(views.map(\.draft)), 1)
+        XCTAssertEqual(ReviewQueue.count(views.map(\.draft)), 2)
         let pending = try XCTUnwrap(views.first { $0.draft.status == .pendingApproval })
+        let added = try XCTUnwrap(views.first { $0.id == UITestFixtures.assistantDraftId })
+        XCTAssertTrue(ReviewQueue.needsAttention(added.draft))
         XCTAssertEqual(pending.draft.origin, .ai)
         XCTAssertEqual(pending.draft.origin.chip, "SI")
         XCTAssertEqual(pending.draft.origin.writer, "SI")
