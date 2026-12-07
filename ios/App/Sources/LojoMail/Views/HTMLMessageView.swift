@@ -152,14 +152,17 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if navigationAction.navigationType == .linkActivated {
-                if let url = navigationAction.request.url { onLink(url) }
+            let url = navigationAction.request.url
+            // A finger tap arrives as .linkActivated. VoiceOver and the UI test activate the same
+            // link as .other. The web view never loads it; the reader confirms or opens it.
+            if Self.isOutboundLink(url) || navigationAction.navigationType == .linkActivated {
+                if let url { onLink(url) }
                 decisionHandler(.cancel)
                 return
             }
             // The first non-link load is the document from loadHTMLString. Its URL scheme
             // varies by iOS release (about:blank, applewebdata, or none). Later loads are cancelled.
-            if !allowedDocumentLoad, Self.allowsInitialLoad(navigationAction.request.url) {
+            if !allowedDocumentLoad, Self.allowsInitialLoad(url) {
                 allowedDocumentLoad = true
                 decisionHandler(.allow)
                 return
@@ -194,10 +197,17 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             let rendered = (textValue as? String)?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let label = (rendered?.isEmpty == false ? rendered : nil) ?? plainText
+            let label = (rendered?.isEmpty == false ? rendered : nil) ?? MessageLinks.spokenText(plainText)
             if !label.isEmpty {
                 webView.accessibilityLabel = label
                 webView.accessibilityValue = label
+            }
+        }
+
+        private static func isOutboundLink(_ url: URL?) -> Bool {
+            switch url?.scheme?.lowercased() {
+            case "http", "https", "mailto": true
+            default: false
             }
         }
 
