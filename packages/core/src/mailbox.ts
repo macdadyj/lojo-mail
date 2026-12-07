@@ -61,6 +61,15 @@ import { dryRunRules, loadRuleHistory, loadRules, saveRuleHistory, saveRules, ty
 import type { RuleAuthor, RulesDocument } from "./rules/types.ts";
 import { enableRule, setAutomationMode, type AutomationMode } from "./rules/promote.ts";
 import { assertShadowedFirst, automationModes, emptyRules, parseRulesDocument, ruleFingerprint, rulesHash } from "./rules/validate.ts";
+import {
+  addedFrom,
+  emailsTypedIn,
+  mergeReplyRecipients,
+  parseReplyModelOutput,
+  participantEmails,
+  retagRecipients,
+  tagRecipients,
+} from "./si/recipients.ts";
 import { proposeSiFilter, siReplyPrompt, undoSiChange, unblockSender, listBlocked, applySiFilter, type SiHost } from "./si/run.ts";
 import type { SiApplyResult, SiBlock, SiFilterResult, SiReplyInput } from "./si/types.ts";
 import { sesRfcId, type MailSender, type OutboundAttachment, type OutboundMessage } from "./send.ts";
@@ -229,7 +238,7 @@ function viewOf(message: StoredMessage, opened: SealedBody | null, contextText: 
 
 function draftView(draft: Draft, text: string | null): DraftView {
   const { sealed: _sealed, approvalTokenHash: _hash, ...rest } = draft;
-  return { draft: rest, text };
+  return { draft: rest, text, assistantAddedRecipients: addedFrom(draft.to, draft.cc, draft.bcc ?? []) };
 }
 
 function addresses(emails: string[] | undefined): Address[] {
@@ -748,12 +757,13 @@ export class Mailbox {
     const parent = input.inReplyTo ? (await this.deps.store.getMessagesByRfcId(input.inReplyTo))[0] : undefined;
     const threadId = input.threadId ?? parent?.threadId;
     if (origin === "agent" && !sendNew) await this.assertKnownRecipients([...to, ...cc, ...bcc].map((item) => item.email), threadId);
+    const tagged = await this.tagCreatedRecipients({ to, cc, bcc, threadId, inReplyTo: input.inReplyTo, origin, sendNew });
     const id = newId("drf");
     const now = this.now().toISOString();
     const draft: Draft = {
       id,
-      to,
-      cc,
+      to: tagged.to,
+      cc: tagged.cc,
       subject: cleanHeaderValue(input.subject),
       status: "edited",
       origin,
@@ -763,7 +773,7 @@ export class Mailbox {
       createdAt: now,
       updatedAt: now,
     };
-    if (bcc.length > 0) draft.bcc = bcc;
+    if (tagged.bcc.length > 0) draft.bcc = tagged.bcc;
     if (sendNew) draft.sendNew = true;
     if (threadId) draft.threadId = threadId;
     if (input.inReplyTo && !sendNew) draft.inReplyTo = input.inReplyTo;
@@ -774,8 +784,8 @@ export class Mailbox {
     return draft;
   }
 
-  /** Any edit clears a pending approval. */
-  async updateDraft(id: string, patch: DraftPatch, actor: Actor = "agent"): Promise<Draft> {
+  /** Any edit clears a pending approval. `userTyped` is false when an assistant edited the recipients. */
+  async updateDraft(id: string, patch: DraftPatch, actor: Actor = "agent", opts?: { userTyped?: boolean }): Promise<Draft> {
     const draft = await this.requireDraft(id);
     if (!EDITABLE.has(draft.status)) throw new MailError(`Draft is ${draft.status}`, "invalid");
     const to = patch.to ? addresses(patch.to) : draft.to;
@@ -787,17 +797,18 @@ export class Mailbox {
       const added = [...to, ...cc, ...bcc].map((item) => item.email).filter((email) => !before.has(email.toLowerCase()));
       await this.assertKnownRecipients(added, draft.threadId);
     }
+    const tagged = await this.tagUpdatedRecipients(draft, { to, cc, bcc }, opts?.userTyped ?? actor === "human");
     const updated: Draft = {
       ...withoutApproval(draft),
-      to,
-      cc,
+      to: tagged.to,
+      cc: tagged.cc,
       subject: patch.subject !== undefined ? cleanHeaderValue(patch.subject) : draft.subject,
       pgp: patch.pgp ?? draft.pgp,
       status: "edited",
       lastEditedBy: actor,
       updatedAt: this.now().toISOString(),
     };
-    if (bcc.length > 0) updated.bcc = bcc;
+    if (tagged.bcc.length > 0) updated.bcc = tagged.bcc;
     else delete updated.bcc;
     if (patch.text !== undefined) updated.sealed = await this.sealDraftText(id, patch.text);
     await this.deps.store.putDraft(updated);
@@ -910,7 +921,20 @@ export class Mailbox {
       await this.spend("ai.draft_reply", llm, target.id, error.usage, undefined, "bad_output");
       reply = await this.plainReply(llm, target, text);
     }
+    const parsed = parseReplyModelOutput(reply);
+    const body = parsed.ok && parsed.text ? parsed.text : reply;
     const recipients = this.isSelf(target.from) ? target.to.filter((item) => !this.isSelf(item)) : [target.from];
+    const thread = await this.deps.store.listThreadMessages(target.threadId);
+    const tagged = mergeReplyRecipients({
+      threadTo: recipients.length > 0 ? recipients : [target.from],
+      threadCc: [],
+      modelTo: parsed.ok ? parsed.to : [],
+      modelCc: parsed.ok ? parsed.cc : [],
+      modelBcc: parsed.ok ? parsed.bcc : [],
+      threadParticipants: [...participantEmails(thread.some((item) => item.id === target.id) ? thread : [target, ...thread])],
+      userTyped: [],
+      skip: [...this.ownAddresses()],
+    });
     const id = newId("drf");
     const now = this.now().toISOString();
     const references = chainWithParent(target.references, target.rfcMessageId);
@@ -919,17 +943,18 @@ export class Mailbox {
       threadId: target.threadId,
       inReplyTo: target.rfcMessageId,
       ...(references ? { references } : {}),
-      to: recipients.length > 0 ? recipients : [target.from],
-      cc: [],
+      to: tagged.to,
+      cc: tagged.cc,
       subject: replySubject(target.subject),
       status: "suggested",
       origin: "ai",
       aiGenerated: true,
       pgp: "auto",
-      sealed: await this.sealDraftText(id, reply),
+      sealed: await this.sealDraftText(id, body),
       createdAt: now,
       updatedAt: now,
     };
+    if (tagged.bcc.length > 0) draft.bcc = tagged.bcc;
     await this.deps.store.putDraft(draft);
     return draft;
   }
@@ -1626,25 +1651,39 @@ export class Mailbox {
     await this.requireBudget();
     const completion = await this.callModel("si.reply", () => llm.complete({ system: prompt.system, user: prompt.user, maxTokens: 600 }));
     await this.spend("si.reply", llm, target.id, completion, sha256(`${prompt.system}\n${prompt.user}`));
-    const reply = completion.text.trim();
-    if (!reply || reply.startsWith("{")) throw new MailError("SI returned no usable reply. Nothing was sent.", "upstream");
+    const parsed = parseReplyModelOutput(completion.text);
+    if (!parsed.ok || !parsed.text) throw new MailError("SI returned no usable reply. Nothing was sent.", "upstream");
     const now = this.now().toISOString();
     const open = (await this.deps.store.listDrafts()).find((draft) => draft.inReplyTo === target.rfcMessageId && EDITABLE.has(draft.status));
+    const addressed = this.replyAddresses(target, input.replyAll === true);
+    const participants = participantEmails(thread.some((item) => item.id === target.id) ? thread : [target, ...thread]);
+    const tagged = mergeReplyRecipients({
+      threadTo: open && input.replyAll !== true ? open.to : addressed.to,
+      threadCc: open && input.replyAll !== true ? open.cc : addressed.cc,
+      threadBcc: open?.bcc ?? [],
+      modelTo: parsed.to,
+      modelCc: parsed.cc,
+      modelBcc: parsed.bcc,
+      threadParticipants: [...participants],
+      userTyped: emailsTypedIn(input.instruction),
+      skip: [...this.ownAddresses()],
+    });
     if (open) {
-      const addressed = this.replyAddresses(target, input.replyAll === true);
       const updated: Draft = {
         ...withoutApproval(open),
-        ...(input.replyAll === true ? { to: addressed.to, cc: addressed.cc } : {}),
+        to: tagged.to,
+        cc: tagged.cc,
         status: "suggested",
         lastEditedBy: "ai",
         aiGenerated: true,
-        sealed: await this.sealDraftText(open.id, reply),
+        sealed: await this.sealDraftText(open.id, parsed.text),
         updatedAt: now,
       };
+      if (tagged.bcc.length > 0) updated.bcc = tagged.bcc;
+      else delete updated.bcc;
       await this.deps.store.putDraft(updated);
       return updated;
     }
-    const addressed = this.replyAddresses(target, input.replyAll === true);
     const id = newId("drf");
     const references = chainWithParent(target.references, target.rfcMessageId);
     const draft: Draft = {
@@ -1652,17 +1691,18 @@ export class Mailbox {
       threadId: target.threadId,
       inReplyTo: target.rfcMessageId,
       ...(references ? { references } : {}),
-      to: addressed.to,
-      cc: addressed.cc,
+      to: tagged.to,
+      cc: tagged.cc,
       subject: replySubject(target.subject),
       status: "suggested",
       origin: "ai",
       aiGenerated: true,
       pgp: "auto",
-      sealed: await this.sealDraftText(id, reply),
+      sealed: await this.sealDraftText(id, parsed.text),
       createdAt: now,
       updatedAt: now,
     };
+    if (tagged.bcc.length > 0) draft.bcc = tagged.bcc;
     await this.deps.store.putDraft(draft);
     return draft;
   }
@@ -1711,6 +1751,51 @@ export class Mailbox {
   async labels(): Promise<string[]> {
     const messages = await this.deps.store.listMessages({ limit: 1000 });
     return [...new Set(messages.flatMap((message) => message.labels))].sort();
+  }
+
+  /** From/To/Cc of the thread a reply answers. Null when this draft is not a reply. */
+  private async replyParticipantEmails(threadId: string | undefined, inReplyTo: string | undefined): Promise<string[] | null> {
+    const parent = inReplyTo ? (await this.deps.store.getMessagesByRfcId(inReplyTo))[0] : undefined;
+    const id = threadId ?? parent?.threadId;
+    if (!id) return null;
+    const listed = await this.deps.store.listThreadMessages(id);
+    const messages = parent && !listed.some((item) => item.id === parent.id) ? [parent, ...listed] : listed;
+    if (messages.length === 0) return null;
+    return [...participantEmails(messages)];
+  }
+
+  private async tagCreatedRecipients(input: {
+    to: Address[];
+    cc: Address[];
+    bcc: Address[];
+    threadId: string | undefined;
+    inReplyTo: string | undefined;
+    origin: DraftOrigin;
+    sendNew: boolean;
+  }): Promise<{ to: Address[]; cc: Address[]; bcc: Address[] }> {
+    if (input.sendNew) return input;
+    const participants = await this.replyParticipantEmails(input.threadId, input.inReplyTo);
+    if (!participants) return input;
+    const userTyped = input.origin === "agent" || input.origin === "ai" || input.origin === "rule" ? [] : [...input.to, ...input.cc, ...input.bcc].map((item) => item.email);
+    return tagRecipients({ to: input.to, cc: input.cc, bcc: input.bcc, threadParticipants: participants, userTyped });
+  }
+
+  private async tagUpdatedRecipients(
+    draft: Draft,
+    next: { to: Address[]; cc: Address[]; bcc: Address[] },
+    userTyped: boolean,
+  ): Promise<{ to: Address[]; cc: Address[]; bcc: Address[] }> {
+    if (draft.sendNew || (!draft.threadId && !draft.inReplyTo)) return next;
+    const participants = await this.replyParticipantEmails(draft.threadId, draft.inReplyTo);
+    if (!participants) return next;
+    return retagRecipients({
+      previous: [...draft.to, ...draft.cc, ...(draft.bcc ?? [])],
+      to: next.to,
+      cc: next.cc,
+      bcc: next.bcc,
+      threadParticipants: participants,
+      userTyped,
+    });
   }
 
   private async requireMessage(id: string): Promise<StoredMessage> {

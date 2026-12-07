@@ -11,6 +11,7 @@ struct ComposeView: View {
 
     @State private var model: ComposeModel?
     @State private var confirmSend = false
+    @State private var confirmAssistantSend = false
     @State private var confirmClose = false
     @State private var confirmDiscard = false
     @State private var customInstruction = ""
@@ -47,6 +48,17 @@ struct ComposeView: View {
     private func form(_ model: ComposeModel) -> some View {
         @Bindable var model = model
         Form {
+            if !model.pendingAssistantRecipients.isEmpty {
+                Section {
+                    Label(
+                        AssistantRecipientNotice.banner(model.pendingAssistantRecipients, writer: model.draft?.origin.writer ?? "An assistant"),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warning)
+                    .accessibilityIdentifier("compose.assistant-recipients")
+                }
+            }
             if let draft = model.draft {
                 Section {
                     HStack(spacing: 6) {
@@ -95,22 +107,18 @@ struct ComposeView: View {
         .toolbar { toolbar(model) }
         .overlay { if model.busy { ProgressView().controlSize(.large).padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
         .confirmationDialog(sendQuestion(model), isPresented: $confirmSend, titleVisibility: .visible) {
-            Button("Send now") {
-                Task {
-                    await model.approveAndSend()
-                    if model.sentMessageId != nil {
-                        Haptics.success()
-                        app.toast = Toast(text: "Sent", systemImage: "paperplane.fill")
-                        await app.refreshDrafts()
-                        dismiss()
-                    } else {
-                        Haptics.warning()
-                    }
-                }
-            }
+            Button("Send now") { sendConfirmed(model) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This sends real email from \(app.mailbox)\(model.fields.pgp == .off ? " in plain text" : ""). Subject: \(model.fields.subject.isEmpty ? "(none)" : model.fields.subject)\(attachmentSummary(model))")
+        }
+        .confirmationDialog(AssistantRecipientNotice.confirmTitle(model.pendingAssistantRecipients), isPresented: $confirmAssistantSend, titleVisibility: .visible) {
+            Button(AssistantRecipientNotice.confirmButton) { sendConfirmed(model) }
+                .accessibilityIdentifier("compose.assistant-send.confirm")
+            Button(AssistantRecipientNotice.confirmCancel, role: .cancel) {}
+                .accessibilityIdentifier("compose.assistant-send.cancel")
+        } message: {
+            Text(AssistantRecipientNotice.confirmMessage(model.pendingAssistantRecipients, from: app.mailbox))
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photoItems, maxSelectionCount: max(1, model.budget.maxFiles - model.serverAttachments.count - model.attachments.count), matching: .images, preferredItemEncoding: .compatible)
         .onChange(of: photoItems) { _, items in
@@ -185,6 +193,17 @@ struct ComposeView: View {
                     .accessibilityIdentifier("compose.cc")
             }
             .accessibilityIdentifier("compose.cc")
+            LabeledContent(ComposeChrome.bccLabel) {
+                TextField("Hidden from the other recipients", text: $model.fields.bcc, axis: .vertical)
+                    .font(.body)
+                    .focused($focus, equals: .bcc)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel(ComposeChrome.bccLabel)
+                    .accessibilityIdentifier("compose.bcc")
+            }
+            .accessibilityIdentifier("compose.bcc")
             LabeledContent(ComposeChrome.subjectLabel) {
                 TextField("Subject", text: $model.fields.subject, axis: .vertical)
                     .font(.body)
@@ -281,13 +300,13 @@ struct ComposeView: View {
             : "Sending asks the server for a one-time approval bound to exactly the recipients, subject, text\(model.hasAttachments ? ", attachments" : "") and encryption shown here. Only you can do this step; bots and other clients can't."
         return Section {
             Button {
-                focus = nil
-                confirmSend = true
+                beginSend(model)
             } label: {
                 Label(title, systemImage: "paperplane.fill")
                     .frame(maxWidth: .infinity)
                     .fontWeight(.semibold)
             }
+            .accessibilityIdentifier("compose.send")
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(!canSend(model) || app.rules?.rules.sendKillSwitch == true)
@@ -342,11 +361,11 @@ struct ComposeView: View {
         if !model.closed {
             ToolbarItem(placement: .confirmationAction) {
                 Button {
-                    focus = nil
-                    confirmSend = true
+                    beginSend(model)
                 } label: {
                     Image(systemName: "paperplane.fill")
                 }
+                .accessibilityIdentifier("compose.send")
                 .disabled(!canSend(model))
                 .accessibilityLabel("Approve and send")
                 .accessibilityHint("Asks you to confirm before sending")
@@ -379,6 +398,29 @@ struct ComposeView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("Draft actions")
+            }
+        }
+    }
+
+    private func beginSend(_ model: ComposeModel) {
+        focus = nil
+        if model.pendingAssistantRecipients.isEmpty {
+            confirmSend = true
+        } else {
+            confirmAssistantSend = true
+        }
+    }
+
+    private func sendConfirmed(_ model: ComposeModel) {
+        Task {
+            await model.approveAndSend()
+            if model.sentMessageId != nil {
+                Haptics.success()
+                app.toast = Toast(text: "Sent", systemImage: "paperplane.fill")
+                await app.refreshDrafts()
+                dismiss()
+            } else {
+                Haptics.warning()
             }
         }
     }

@@ -195,6 +195,7 @@ export type {
   LojoConfig,
   MessageOrigin,
   MessageView,
+  RecipientOrigin,
   PgpMode,
   Priority,
   SealedBody,

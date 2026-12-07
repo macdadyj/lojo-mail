@@ -13,6 +13,7 @@ public enum UITestFixtures {
     public static let imageAttachmentId = "att_uitest"
     public static let notesAttachmentId = "att_uitest_notes"
     public static let draftId = "drf_uitest_queue"
+    public static let assistantDraftId = "drf_uitest_added"
     public static let sentDraftId = "drf_uitest_sent"
     public static let htmlThreadId = "thr_uitest_html"
     public static let htmlMessageId = "msg_uitest_html"
@@ -159,6 +160,9 @@ public enum UITestFixtures {
             """),
             try decode("""
             {"draft":{"id":"drf_uitest_sent","to":[{"email":"lojo-test@cyberphysical.us"}],"cc":[],"subject":"Sent earlier","status":"sent","origin":"human","pgp":"auto","createdAt":"2026-10-13T18:00:00.000Z","updatedAt":"2026-10-13T18:00:00.000Z","sentMessageId":"msg_uitest_sent"},"text":"Thanks — I see it."}
+            """),
+            try decode("""
+            {"draft":{"id":"drf_uitest_added","to":[{"email":"ada@example.com","origin":"thread"}],"cc":[{"email":"quoted-spy@outside.example","origin":"assistant"}],"bcc":[{"email":"blind-spy@outside.example","origin":"assistant"}],"subject":"Re: Gate sensor","status":"suggested","origin":"ai","aiGenerated":true,"pgp":"auto","createdAt":"2026-10-15T14:30:00.000Z","updatedAt":"2026-10-15T14:30:00.000Z"},"text":"Thanks Ada.","assistantAddedRecipients":["quoted-spy@outside.example","blind-spy@outside.example"]}
             """),
         ]
     }

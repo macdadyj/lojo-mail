@@ -7,6 +7,45 @@ final class MailUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testAssistantAddedRecipientsWarnAndCancelStaysTheDismissal() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LojoMailUITest", "-LojoMailUITestScreen", "draft"]
+        app.launchEnvironment = ["LOJO_DRAFT": "drf_uitest_added"]
+        app.launch()
+
+        let banner = app.descendants(matching: .any)["compose.assistant-recipients"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 8), "The warning banner did not appear when the draft opened")
+        XCTAssertTrue(banner.label.contains("quoted-spy@outside.example"))
+        XCTAssertTrue(banner.label.contains("blind-spy@outside.example"))
+        XCTAssertTrue(banner.label.contains("not on the original thread"))
+        XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
+        XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
+
+        let send = matching(app, "compose.send")
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        send.tap()
+        let confirm = app.buttons["Send to these addresses"]
+        let cancel = app.buttons["compose.assistant-send.cancel"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2) || app.buttons["Cancel"].waitForExistence(timeout: 2))
+        if cancel.exists {
+            cancel.tap()
+        } else {
+            app.buttons["Cancel"].tap()
+        }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(banner.exists)
+        XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
+        XCTAssertFalse(app.staticTexts["Sent"].exists)
+
+        send.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
+        shot(app, "after-assistant-recipient-confirm")
+    }
+
     func testTabsDoNotIncludeReview() {
         let app = launch()
         XCTAssertTrue(app.tabBars.buttons["Mail"].waitForExistence(timeout: 8))
