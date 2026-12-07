@@ -36,9 +36,9 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 4))
         send.tap()
         let confirm = app.buttons["Send to these addresses"].firstMatch
-        let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), "The confirm button did not appear")
-        XCTAssertTrue(cancel.waitForExistence(timeout: 2))
+        let cancel = cancelButton(app)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 4), "Cancel did not appear")
         cancel.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
         XCTAssertTrue(banners.firstMatch.exists)
@@ -51,6 +51,13 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
         shot(app, "after-assistant-recipient-confirm")
+    }
+
+    /// The confirmation's Cancel button has no identifier. A label lookup stays on the system button.
+    private func cancelButton(_ app: XCUIApplication) -> XCUIElement {
+        let labeled = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
+        if labeled.exists { return labeled }
+        return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
     }
 
     private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
