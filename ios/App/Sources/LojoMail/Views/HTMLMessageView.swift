@@ -359,7 +359,7 @@ private final class HTMLLinkControl: UIButton {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isAccessibilityElement = true
-        accessibilityTraits = .link
+        accessibilityTraits = [.button, .link]
         backgroundColor = .clear
         isUserInteractionEnabled = true
         // Touch-up inside is the completed tap. The scroll view cancels the touch when a pan
@@ -404,7 +404,12 @@ private final class HTMLLinkControl: UIButton {
     private func fire() {
         guard !armed, let url else { return }
         armed = true
-        onTap?(url)
+        let open = onTap
+        // SwiftUI drops a state change made inside UIKit touch tracking. Hop to the next turn
+        // so the confirmation sheet is actually presented.
+        DispatchQueue.main.async {
+            open?(url)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.armed = false
         }

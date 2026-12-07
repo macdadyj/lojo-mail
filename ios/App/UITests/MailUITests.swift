@@ -715,9 +715,16 @@ final class MailUITests: XCTestCase {
         XCTAssertLessThan(body.frame.minY, before - 24, "\(name) swipe on a link did not scroll. before=\(before) after=\(body.frame.minY)")
     }
 
-    private func hittableNextdoorLink(_ app: XCUIApplication) -> XCUIElement {
+    /// HTML anchors are buttons. Plain-text links stay in the text view and show up as links.
+    private func nextdoorLinkQuery(_ app: XCUIApplication) -> XCUIElementQuery {
         let predicate = NSPredicate(format: "label == 'See the post' OR label BEGINSWITH 'nextdoor.com'")
-        let query = app.links.matching(predicate)
+        let buttons = app.buttons.matching(predicate)
+        if buttons.count > 0 { return buttons }
+        return app.links.matching(predicate)
+    }
+
+    private func hittableNextdoorLink(_ app: XCUIApplication) -> XCUIElement {
+        let query = nextdoorLinkQuery(app)
         let limit = min(query.count, 6)
         for index in 0..<limit {
             let link = query.element(boundBy: index)
@@ -727,11 +734,10 @@ final class MailUITests: XCTestCase {
     }
 
     private func tapNextdoorLinks(_ app: XCUIApplication, name: String) {
-        let predicate = NSPredicate(format: "label == 'See the post' OR label CONTAINS 'nextdoor.com'")
         var seen: [CGRect] = []
         var tapped = 0
         for _ in 0..<6 {
-            let query = app.links.matching(predicate)
+            let query = nextdoorLinkQuery(app)
             var next: XCUIElement?
             var frame = CGRect.zero
             let limit = min(query.count, 8)
