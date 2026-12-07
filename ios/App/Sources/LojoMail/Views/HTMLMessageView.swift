@@ -14,6 +14,7 @@ struct HTMLMessageView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var height: CGFloat = 44
+    @State private var anchors: [HTMLLinkAnchor] = []
 
     private var paletteScheme: MailPalette.Scheme {
         switch colorScheme {
@@ -31,12 +32,61 @@ struct HTMLMessageView: View {
             identifier: identifier,
             height: $height,
             onLink: onLink,
-            onFailure: onFailure
+            onFailure: onFailure,
+            onAnchors: { anchors = $0 }
         )
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: max(height, 1))
+        .overlay { linkAnchors }
         .clipped()
     }
+
+    /// Clear controls over the anchors. A short tap asks or opens. A drag scrolls. A long press does not fire.
+    private var linkAnchors: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(anchors) { anchor in
+                HTMLLinkButton(anchor: anchor, onLink: onLink)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Sits on one anchor. The gesture runs alongside the message scroll view, so a pan is not a tap.
+private struct HTMLLinkButton: View {
+    var anchor: HTMLLinkAnchor
+    var onLink: (URL, Bool) -> Void
+    @State private var began: Date?
+
+    var body: some View {
+        Color.black.opacity(0.01)
+            .frame(width: max(anchor.rect.width, 24), height: max(anchor.rect.height, 24))
+            .contentShape(Rectangle())
+            .accessibilityLabel(anchor.label)
+            .accessibilityAddTraits(.isButton)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if began == nil { began = Date() }
+                    }
+                    .onEnded { value in
+                        let travel = hypot(value.translation.width, value.translation.height)
+                        let duration = Date().timeIntervalSince(began ?? .now)
+                        began = nil
+                        if travel < 18, duration < 0.9 {
+                            onLink(anchor.url, true)
+                        }
+                    }
+            )
+            .position(x: anchor.rect.midX, y: anchor.rect.midY)
+    }
+}
+
+struct HTMLLinkAnchor: Identifiable {
+    var id: String
+    var url: URL
+    var label: String
+    var rect: CGRect
 }
 
 private struct HTMLWebRepresentable: UIViewRepresentable {
@@ -47,9 +97,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     @Binding var height: CGFloat
     var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
+    var onAnchors: ([HTMLLinkAnchor]) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(height: $height, onLink: onLink, onFailure: onFailure)
+        Coordinator(height: $height, onLink: onLink, onFailure: onFailure, onAnchors: onAnchors)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -59,7 +110,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         config.defaultWebpagePreferences = preferences
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.websiteDataStore = .nonPersistent()
-        let view = HTMLWebView(frame: .zero, configuration: config)
+        let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -101,6 +152,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.height = $height
         context.coordinator.onLink = onLink
         context.coordinator.onFailure = onFailure
+        context.coordinator.onAnchors = onAnchors
         context.coordinator.plainText = plainText
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
@@ -148,16 +200,17 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var height: Binding<CGFloat>
         var onLink: (URL, Bool) -> Void
         var onFailure: () -> Void
+        var onAnchors: ([HTMLLinkAnchor]) -> Void
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
         var measuredWidth: CGFloat = 0
-        private var linkControls: [HTMLLinkControl] = []
 
-        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
+        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void, onAnchors: @escaping ([HTMLLinkAnchor]) -> Void) {
             self.height = height
             self.onLink = onLink
             self.onFailure = onFailure
+            self.onAnchors = onAnchors
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -213,32 +266,18 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
             measuredWidth = webView.bounds.width
             let boxes = Self.linkBoxes(try? await webView.evaluateJavaScript(Self.linkScript))
-            installLinks(boxes, on: webView, summary: label)
+            publishAnchors(boxes)
         }
 
-        /// WebKit's own link elements do not navigate when JavaScript is off, so a VoiceOver or UI-test
-        /// tap never reaches the reader. These controls sit on the anchors and use the same callback.
-        /// A finger tap here is a real tap, so a trusted sender may still open immediately.
-        private func installLinks(_ boxes: [LinkBox], on webView: WKWebView, summary: String) {
-            linkControls.forEach { $0.removeFromSuperview() }
-            linkControls = boxes.compactMap { box in
+        /// SwiftUI draws the tappable anchors. WebKit does not navigate a link while JavaScript is off.
+        private func publishAnchors(_ boxes: [LinkBox]) {
+            let anchors = boxes.compactMap { box -> HTMLLinkAnchor? in
                 guard let url = URL(string: box.href), Self.tappable(url) else { return nil }
-                let control = HTMLLinkControl(frame: box.rect)
-                control.accessibilityLabel = box.text.isEmpty ? (url.host ?? url.absoluteString) : box.text
-                control.onTap = { [weak self] url in
-                    self?.onLink(url, true)
-                }
-                webView.addSubview(control)
-                return control
+                let label = box.text.isEmpty ? (url.host ?? url.absoluteString) : box.text
+                let id = "\(label)|\(Int(box.rect.minX))|\(Int(box.rect.minY))"
+                return HTMLLinkAnchor(id: id, url: url, label: label, rect: box.rect)
             }
-            let text = UIAccessibilityElement(accessibilityContainer: webView)
-            text.accessibilityLabel = summary
-            text.accessibilityValue = summary
-            text.accessibilityFrameInContainerSpace = CGRect(origin: .zero, size: webView.bounds.size)
-            // Links stay the hittable elements. The summary is the message text for VoiceOver.
-            var elements: [Any] = linkControls
-            if !summary.isEmpty { elements.append(text) }
-            webView.accessibilityElements = elements
+            onAnchors(anchors)
         }
 
         private static func tappable(_ url: URL) -> Bool {
@@ -325,93 +364,4 @@ private struct LinkBox {
     var href: String
     var text: String
     var rect: CGRect
-}
-
-/// A clear control over one anchor. WebKit does not turn an accessibility tap into a navigation
-/// while page JavaScript is off, so the tap is handled here and still goes through the link guard.
-/// WKWebView's own hit testing can ignore controls placed over the page. These anchors have to win
-/// so a tap reaches the link guard while page JavaScript stays off.
-private final class HTMLWebView: WKWebView {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        for subview in subviews.reversed() {
-            guard let control = subview as? HTMLLinkControl, control.isUserInteractionEnabled, !control.isHidden else { continue }
-            let local = control.convert(point, from: self)
-            if control.point(inside: local, with: event) {
-                return control
-            }
-        }
-        return super.hitTest(point, with: event)
-    }
-}
-
-private final class HTMLLinkControl: UIButton {
-    var url: URL?
-    var onTap: ((URL) -> Void)?
-    private var startInWindow: CGPoint?
-    private var began = Date()
-    private var moved = false
-    private var armed = false
-    /// A finger that travels farther than this is a scroll, not a tap.
-    private let maxTravel: CGFloat = 18
-    /// A press held longer than this is a long press and must not open the link.
-    private let maxTapDuration: TimeInterval = 0.9
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isAccessibilityElement = true
-        accessibilityTraits = [.button, .link]
-        backgroundColor = .clear
-        isUserInteractionEnabled = true
-        // Touch-up inside is the completed tap. The scroll view cancels the touch when a pan
-        // begins, so a swipe never arrives here. Neither recognizer cancels the scroll's touches.
-        addTarget(self, action: #selector(lifted), for: .touchUpInside)
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        began = Date()
-        startInWindow = touches.first?.location(in: nil)
-        moved = false
-        super.touchesBegan(touches, with: event)
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let start = startInWindow, let point = touches.first?.location(in: nil),
-           hypot(point.x - start.x, point.y - start.y) > maxTravel {
-            moved = true
-        }
-        super.touchesMoved(touches, with: event)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        moved = true
-        super.touchesCancelled(touches, with: event)
-    }
-
-    override func accessibilityActivate() -> Bool {
-        fire()
-        return true
-    }
-
-    @objc private func lifted() {
-        guard !moved, Date().timeIntervalSince(began) < maxTapDuration else { return }
-        fire()
-    }
-
-    private func fire() {
-        guard !armed, let url else { return }
-        armed = true
-        let open = onTap
-        // SwiftUI drops a state change made inside UIKit touch tracking. Hop to the next turn
-        // so the confirmation sheet is actually presented.
-        DispatchQueue.main.async {
-            open?(url)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.armed = false
-        }
-    }
 }
