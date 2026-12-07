@@ -90,4 +90,83 @@ final class HTMLBodyTests: XCTestCase {
         XCTAssertTrue(HTMLDocument.contentRuleList.contains("\"type\":\"block\"") || HTMLDocument.contentRuleList.contains("\"type\": \"block\""))
         XCTAssertTrue(HTMLDocument.contentRuleList.contains("image"))
     }
+
+    func testNextdoorHTMLWrapsAndShortensLongTrackingURLs() {
+        let document = HTMLDocument.document(wrapping: NextdoorNotice.html)
+        XCTAssertTrue(document.contains("au-to_token"))
+        XCTAssertTrue(document.contains("%3D"))
+        XCTAssertTrue(document.contains("id=\"lojo-layout\""))
+        XCTAssertTrue(document.contains("overflow-x: hidden !important"))
+        XCTAssertTrue(document.contains("word-break: break-all !important"))
+        XCTAssertTrue(document.contains("overflow-wrap: anywhere !important"))
+        XCTAssertGreaterThan(document.range(of: "lojo-layout")?.lowerBound ?? document.startIndex, document.range(of: "See the post")?.lowerBound ?? document.endIndex)
+
+        let visible = document.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        XCTAssertTrue(visible.contains("See the post"), visible)
+        XCTAssertTrue(visible.contains("nextdoor.com…"), visible)
+        XCTAssertTrue(visible.contains(NextdoorNotice.endMarker), visible)
+        XCTAssertFalse(visible.contains("%3D"), visible)
+        XCTAssertFalse(visible.contains("au-to_token"), visible)
+        XCTAssertFalse(visible.contains("white-space:nowrap"), visible)
+    }
+
+    /// A refresh, a form post, and an iframe must not open a URL and must not ask.
+    /// A real link activation may open. Any other main-frame navigation only asks.
+    func testRefreshFormAndFrameNeitherOpenNorConfirm() {
+        let html = """
+        <!DOCTYPE html>
+        <html><head>
+        <meta http-equiv="refresh" content="0;url=https://evil.example/refresh">
+        <meta content="5; URL=https://evil.example/later" http-equiv="refresh">
+        </head><body>
+        <p>Hello</p>
+        <form id="posted" action="https://evil.example/submit" method="post">
+        <button type="submit" formaction="https://evil.example/button">Send</button>
+        </form>
+        <script>document.getElementById("posted").submit()</script>
+        <iframe src="https://evil.example/frame"></iframe>
+        <a href="https://example.com/ok">Ok</a>
+        </body></html>
+        """
+        let document = HTMLDocument.document(wrapping: html)
+        let lower = document.lowercased()
+        XCTAssertFalse(lower.contains("evil.example"), document)
+        XCTAssertFalse(lower.contains("http-equiv=\"refresh\""), document)
+        XCTAssertFalse(lower.contains("<form"), document)
+        XCTAssertFalse(lower.contains("<iframe"), document)
+        XCTAssertFalse(lower.contains("<script"), document)
+        XCTAssertFalse(lower.contains("formaction"), document)
+        XCTAssertTrue(document.contains("https://example.com/ok"))
+        XCTAssertTrue(document.contains("Ok"))
+
+        let refresh = URL(string: "https://evil.example/refresh")!
+        let frame = URL(string: "https://evil.example/frame")!
+        let submit = URL(string: "https://evil.example/submit")!
+        let ok = URL(string: "https://example.com/ok")!
+
+        XCTAssertEqual(HTMLNavigation.decide(url: refresh, kind: .other, frame: .main, documentLoaded: false), .ignore)
+        XCTAssertEqual(HTMLNavigation.decide(url: submit, kind: .formSubmitted, frame: .main, documentLoaded: true), .ignore)
+        XCTAssertEqual(HTMLNavigation.decide(url: submit, kind: .formResubmitted, frame: .blank, documentLoaded: true), .ignore)
+        XCTAssertEqual(HTMLNavigation.decide(url: frame, kind: .linkActivated, frame: .sub, documentLoaded: true), .ignore)
+        XCTAssertEqual(HTMLNavigation.decide(url: frame, kind: .other, frame: .sub, documentLoaded: true), .ignore)
+        XCTAssertEqual(HTMLNavigation.decide(url: ok, kind: .reload, frame: .main, documentLoaded: true), .ignore)
+
+        XCTAssertEqual(
+            HTMLNavigation.decide(url: ok, kind: .other, frame: .main, documentLoaded: true),
+            .reader(ok, allowDirectOpen: false)
+        )
+        XCTAssertEqual(
+            HTMLNavigation.decide(url: ok, kind: .other, frame: .blank, documentLoaded: true),
+            .reader(ok, allowDirectOpen: false)
+        )
+        XCTAssertEqual(
+            HTMLNavigation.decide(url: ok, kind: .linkActivated, frame: .main, documentLoaded: true),
+            .reader(ok, allowDirectOpen: true)
+        )
+        XCTAssertEqual(
+            HTMLNavigation.decide(url: ok, kind: .linkActivated, frame: .blank, documentLoaded: true),
+            .reader(ok, allowDirectOpen: true)
+        )
+        XCTAssertEqual(HTMLNavigation.decide(url: nil, kind: .other, frame: .main, documentLoaded: false), .loadDocument)
+    }
 }

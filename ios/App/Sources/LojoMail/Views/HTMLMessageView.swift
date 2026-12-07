@@ -1,5 +1,6 @@
 import LojoMailCore
 import SwiftUI
+import UIKit
 @preconcurrency import WebKit
 
 /// HTML mail inside the message scroll view. JavaScript is off, remote images and other
@@ -8,7 +9,7 @@ struct HTMLMessageView: View {
     var html: String
     var plainText: String
     var identifier: String
-    var onLink: (URL) -> Void
+    var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -32,8 +33,9 @@ struct HTMLMessageView: View {
             onLink: onLink,
             onFailure: onFailure
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: max(height, 1))
+        .clipped()
     }
 }
 
@@ -43,7 +45,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     var plainText: String
     var identifier: String
     @Binding var height: CGFloat
-    var onLink: (URL) -> Void
+    var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -63,14 +65,36 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false
         view.scrollView.bounces = false
+        view.scrollView.alwaysBounceHorizontal = false
+        view.scrollView.alwaysBounceVertical = false
+        view.scrollView.showsHorizontalScrollIndicator = false
+        view.scrollView.showsVerticalScrollIndicator = false
+        view.scrollView.isDirectionalLockEnabled = true
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.backgroundColor = .clear
+        view.clipsToBounds = true
         view.allowsLinkPreview = false
         // A label on the web view is what UI tests and VoiceOver read. Leaving it as a
         // container (not a single accessibility element) keeps the WebKit element type.
         view.isAccessibilityElement = false
         view.accessibilityLabel = "Loading message"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+        guard let width = Self.proposedWidth(proposal, fallback: uiView.bounds.width) else { return nil }
+        let height = max(context.coordinator.height.wrappedValue, 1)
+        return CGSize(width: width, height: height)
+    }
+
+    /// The thread scroll view sometimes proposes an infinite width. A tracking URL's
+    /// document then reports that width and the message can no longer scroll vertically.
+    private static func proposedWidth(_ proposal: ProposedViewSize, fallback: CGFloat) -> CGFloat? {
+        if let width = proposal.width, width.isFinite, width > 1 { return width }
+        if fallback.isFinite, fallback > 1 { return fallback }
+        return nil
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
@@ -80,11 +104,18 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.plainText = plainText
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
-        if view.accessibilityLabel == "Loading message", !plainText.isEmpty {
-            view.accessibilityLabel = plainText
-            view.accessibilityValue = plainText
+        let spoken = MessageLinks.spokenText(plainText)
+        if view.accessibilityLabel == "Loading message", !spoken.isEmpty {
+            view.accessibilityLabel = spoken
+            view.accessibilityValue = spoken
         }
         let key = "\(scheme.rawValue)\n\(html)"
+        if view.bounds.width > 1,
+           context.coordinator.loadedKey == key,
+           abs(view.bounds.width - context.coordinator.measuredWidth) > 1 {
+            context.coordinator.measuredWidth = view.bounds.width
+            Task { await context.coordinator.measure(view) }
+        }
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
         context.coordinator.allowedDocumentLoad = false
@@ -115,32 +146,36 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var height: Binding<CGFloat>
-        var onLink: (URL) -> Void
+        var onLink: (URL, Bool) -> Void
         var onFailure: () -> Void
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
+        var measuredWidth: CGFloat = 0
 
-        init(height: Binding<CGFloat>, onLink: @escaping (URL) -> Void, onFailure: @escaping () -> Void) {
+        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
             self.onLink = onLink
             self.onFailure = onFailure
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if navigationAction.navigationType == .linkActivated {
-                if let url = navigationAction.request.url { onLink(url) }
-                decisionHandler(.cancel)
-                return
-            }
-            // The first non-link load is the document from loadHTMLString. Its URL scheme
-            // varies by iOS release (about:blank, applewebdata, or none). Later loads are cancelled.
-            if !allowedDocumentLoad, Self.allowsInitialLoad(navigationAction.request.url) {
+            let decision = HTMLNavigation.decide(
+                url: navigationAction.request.url,
+                kind: Self.kind(navigationAction.navigationType),
+                frame: Self.frame(navigationAction),
+                documentLoaded: allowedDocumentLoad
+            )
+            switch decision {
+            case .loadDocument:
                 allowedDocumentLoad = true
                 decisionHandler(.allow)
-                return
+            case .reader(let url, let allowDirectOpen):
+                onLink(url, allowDirectOpen)
+                decisionHandler(.cancel)
+            case .ignore:
+                decisionHandler(.cancel)
             }
-            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -157,7 +192,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             onFailure()
         }
 
-        private func measure(_ webView: WKWebView) async {
+        fileprivate func measure(_ webView: WKWebView) async {
             let heightValue = try? await webView.evaluateJavaScript(
                 "Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight))"
             )
@@ -170,20 +205,30 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             let rendered = (textValue as? String)?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let label = (rendered?.isEmpty == false ? rendered : nil) ?? plainText
+            let label = (rendered?.isEmpty == false ? rendered : nil) ?? MessageLinks.spokenText(plainText)
             if !label.isEmpty {
                 webView.accessibilityLabel = label
                 webView.accessibilityValue = label
             }
+            measuredWidth = webView.bounds.width
         }
 
-        /// Remote http(s) and javascript URLs are refused. Every other scheme is the local document.
-        private static func allowsInitialLoad(_ url: URL?) -> Bool {
-            guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return true }
-            switch scheme {
-            case "http", "https", "javascript": return false
-            default: return true
+        private static func kind(_ type: WKNavigationType) -> HTMLNavigation.Kind {
+            switch type {
+            case .linkActivated: .linkActivated
+            case .formSubmitted: .formSubmitted
+            case .formResubmitted: .formResubmitted
+            case .backForward: .backForward
+            case .reload: .reload
+            case .other: .other
+            @unknown default: .other
             }
+        }
+
+        /// A nil target frame is `target=_blank`. Anything that is not the main frame is a subframe.
+        private static func frame(_ action: WKNavigationAction) -> HTMLNavigation.Frame {
+            guard let target = action.targetFrame else { return .blank }
+            return target.isMainFrame ? .main : .sub
         }
 
         private static func cancelled(_ error: Error) -> Bool {

@@ -327,7 +327,7 @@ struct MailboxView: View {
                         results = nil
                         labelFilter = label
                     } label: {
-                        Label(SiLabels.title(label), systemImage: labelFilter == label ? "folder.fill" : "folder")
+                        Label(SiLabels.menuTitle(label), systemImage: labelFilter == label ? "folder.fill" : "folder")
                     }
                 }
             }

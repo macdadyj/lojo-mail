@@ -100,7 +100,7 @@ struct ThreadView: View {
     }
 
     private var content: some View {
-        ScrollView {
+        ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(messages.first?.subject.nonEmptyTrimmed ?? "(no subject)")
                     .font(.title2.weight(.semibold))
@@ -135,6 +135,7 @@ struct ThreadView: View {
                 }
             }
             .padding()
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
@@ -547,9 +548,11 @@ struct MessageCard<MessageMenu: View>: View {
             presenting: pendingLink
         ) { link in
             Button("Open in Safari") { UIApplication.shared.open(link.url) }
+                .accessibilityIdentifier("mail.link.open")
             Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("mail.link.cancel")
         } message: { link in
-            Text("\(link.url.absoluteString)\n\nThis sender isn't on your trusted list, or its sender checks didn't pass. Nothing is loaded until you open it.")
+            Text(MessageLinks.confirmationDetail(for: link.url))
         }
     }
 
@@ -603,13 +606,12 @@ struct MessageCard<MessageMenu: View>: View {
         switch bodyState {
         case .opened:
             if let html, !htmlFailed {
-                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openMessageLink) {
+                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openHTMLLink) {
                     htmlFailed = true
                 }
-            } else if let parts, !parts.isEmpty, html == nil {
-                selectable(messageAttributedString(parts, direct: linksOpenDirectly))
-            } else if let text, !text.isEmpty {
-                selectable(linkified(text))
+                messageLinks
+            } else if let rendered = fallbackParts, !rendered.isEmpty {
+                selectable(messageAttributedString(rendered, direct: linksOpenDirectly))
             } else {
                 readable(Text("(no text)").foregroundStyle(Theme.secondaryText))
             }
@@ -628,36 +630,97 @@ struct MessageCard<MessageMenu: View>: View {
         }
     }
 
+    /// Anchors from the HTML, listed under the web view. A row uses the same activation as a finger tap.
+    private var htmlLinks: [MessageLink] {
+        (parts ?? []).compactMap { part in
+            if case .link(let link) = part { return link }
+            return nil
+        }
+    }
+
+    @ViewBuilder
+    private var messageLinks: some View {
+        let links = htmlLinks
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Links in this message")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                    let host = MessageLinks.shortenedDisplay(domain: link.domain)
+                    Button {
+                        if let url = URL(string: link.href) {
+                            openMessageLink(url, allowDirectOpen: true)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link.text)
+                                .font(.body)
+                                .foregroundStyle(Theme.accent)
+                                .multilineTextAlignment(.leading)
+                            Text(host)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("mail.message.link")
+                    .accessibilityLabel("\(link.text), \(host)")
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    /// Parts for the plain-text reader. HTML that failed to draw uses the text/plain part, not a data
+    /// detector over the raw tracking URLs.
+    private var fallbackParts: [MessagePart]? {
+        if html == nil, let parts, !parts.isEmpty { return parts }
+        let fromText = MessageLinks.messageParts(text: text, html: nil)
+        if !fromText.isEmpty { return fromText }
+        return parts
+    }
+
     private func readable(_ text: Text) -> some View {
         text
             .font(.body)
             .foregroundStyle(Theme.bodyText)
             .lineSpacing(MailReading.bodyLineSpacing)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     private func selectable(_ text: AttributedString) -> some View {
         SelectableMessageBody(attributed: text, accessibilityIdentifier: bodyIdentifier, onSelection: { next in
             if selectedText.wrappedValue != next { selectedText.wrappedValue = next }
-        }, onLink: openMessageLink)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }, onLink: { openMessageLink($0) })
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+    }
+
+    /// Plain text is a real tap, so a verified trusted sender may open immediately.
+    private func openMessageLink(_ url: URL) {
+        openMessageLink(url, allowDirectOpen: true)
+    }
+
+    /// HTML from the web view. `allowDirectOpen` is true only for `navigationType == .linkActivated`.
+    /// VoiceOver and the UI test arrive as `.other` and always ask, even for a trusted sender.
+    private func openHTMLLink(_ url: URL, _ allowDirectOpen: Bool) {
+        openMessageLink(url, allowDirectOpen: allowDirectOpen)
     }
 
     /// Plain text hands over a confirm-marker. HTML mail hands over the raw href. Both go through
     /// `MessageLinks.activation`, so an untrusted sender confirms and http(s) is unwrapped and limited
     /// to a public host before Safari or Mail can open it.
-    private func openMessageLink(_ url: URL) {
-        guard let activation = MessageLinks.activation(for: url, linksOpenDirectly: linksOpenDirectly) else { return }
+    private func openMessageLink(_ url: URL, allowDirectOpen: Bool) {
+        let direct = linksOpenDirectly && allowDirectOpen
+        guard let activation = MessageLinks.activation(for: url, linksOpenDirectly: direct) else { return }
         switch activation {
         case .confirm(let destination):
-            if let guarded = GuardedLink(marker: url) {
+            if let guarded = GuardedLink(marker: url) ?? GuardedLink(url: destination) {
                 pendingLink = guarded
-                return
-            }
-            if !linksOpenDirectly, let guarded = GuardedLink(url: destination) {
-                pendingLink = guarded
-                return
             }
         case .open(let destination):
             UIApplication.shared.open(destination)

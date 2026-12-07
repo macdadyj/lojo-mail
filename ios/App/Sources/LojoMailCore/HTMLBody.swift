@@ -151,6 +151,7 @@ public enum HTMLDocument {
         text = replace(text, "<base\\b[^>]*>", "")
         text = replace(text, "<link\\b[^>]*>", "")
         text = replace(text, "<meta\\b[^>]*http-equiv\\s*=\\s*['\"]?refresh['\"]?[^>]*>", "")
+        text = replace(text, "\\s+formaction\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "")
         text = replace(text, "\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "")
         text = replace(text, "(href|src)\\s*=\\s*(['\"])\\s*javascript:[^'\"]*\\2", "$1=$2#$2")
         text = replace(text, "(href|src)\\s*=\\s*javascript:[^\\s>]+", "$1=\"#\"")
@@ -160,24 +161,157 @@ public enum HTMLDocument {
     /// Full document with a CSP and colors for mail that does not set its own.
     /// Author styles loaded after this block still win, so a designed email keeps its palette.
     public static func document(wrapping html: String) -> String {
-        let safe = sanitized(html)
+        let safe = shortenLongURLText(shortenLongURLAnchors(sanitized(html)))
         let head = """
         <meta charset="utf-8">\
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">\
         <meta http-equiv="Content-Security-Policy" content="\(csp)">\
         <style>\(stylesheet)</style>
         """
+        let wrapped: String
         if let range = safe.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
             var copy = safe
             copy.insert(contentsOf: head, at: range.upperBound)
-            return copy
-        }
-        if let range = safe.range(of: "<html[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            wrapped = copy
+        } else if let range = safe.range(of: "<html[^>]*>", options: [.regularExpression, .caseInsensitive]) {
             var copy = safe
             copy.insert(contentsOf: "<head>\(head)</head>", at: range.upperBound)
+            wrapped = copy
+        } else {
+            wrapped = "<!DOCTYPE html><html><head>\(head)</head><body>\(safe)</body></html>"
+        }
+        return appendLayoutStyle(wrapped)
+    }
+
+    /// An anchor whose visible text is a long URL is shown as its host plus an ellipsis.
+    /// The href is left as written so the tap still carries the checked address.
+    static func shortenLongURLAnchors(_ html: String) -> String {
+        var result = ""
+        var index = html.startIndex
+        while let open = html.range(of: "<a", options: [.caseInsensitive], range: index..<html.endIndex) {
+            let next = open.upperBound
+            let boundary = next < html.endIndex ? html[next] : ">"
+            guard boundary.isWhitespace || boundary == ">" || boundary == "/" else {
+                result += html[index..<open.upperBound]
+                index = open.upperBound
+                continue
+            }
+            result += html[index..<open.lowerBound]
+            guard let tagEnd = html[open.lowerBound...].firstIndex(of: ">") else {
+                result += html[open.lowerBound...]
+                return result
+            }
+            let openTag = String(html[open.lowerBound...tagEnd])
+            let innerStart = html.index(after: tagEnd)
+            guard let close = html.range(of: "</a>", options: [.caseInsensitive], range: innerStart..<html.endIndex) else {
+                result += html[open.lowerBound...]
+                return result
+            }
+            let inner = String(html[innerStart..<close.lowerBound])
+            result += openTag
+            result += shortenedAnchorInner(openTag: openTag, inner: inner) ?? inner
+            result += html[close]
+            index = close.upperBound
+        }
+        result += html[index...]
+        return result
+    }
+
+    /// A bare `https://` run outside a tag, the shape of a text/plain alternative pasted into HTML.
+    static func shortenLongURLText(_ html: String) -> String {
+        var result = ""
+        var index = html.startIndex
+        var inTag = false
+        while index < html.endIndex {
+            let char = html[index]
+            if char == "<" { inTag = true }
+            if inTag {
+                result.append(char)
+                if char == ">" { inTag = false }
+                index = html.index(after: index)
+                continue
+            }
+            if char == "h" || char == "H" {
+                let rest = html[index...]
+                let head = rest.prefix(8).lowercased()
+                if head.hasPrefix("https://") || head.hasPrefix("http://") {
+                    let end = rest.firstIndex(where: { $0.isWhitespace || $0 == "<" || $0 == ")" || $0 == "\"" || $0 == "'" }) ?? html.endIndex
+                    let raw = String(html[index..<end])
+                    let decoded = HTMLEntities.decode(raw)
+                    if MessageLinks.prefersShortDisplay(decoded), let prepared = MessageLinks.prepareLink(decoded) {
+                        result += escapeText(MessageLinks.shortenedDisplay(domain: prepared.domain))
+                        index = end
+                        continue
+                    }
+                }
+            }
+            result.append(char)
+            index = html.index(after: index)
+        }
+        return result
+    }
+
+    private static func shortenedAnchorInner(openTag: String, inner: String) -> String? {
+        let trimmed = inner.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains("<"), !trimmed.contains(">") else { return nil }
+        let decoded = HTMLEntities.decode(trimmed)
+        guard MessageLinks.prefersShortDisplay(decoded) else { return nil }
+        guard let href = hrefAttribute(in: openTag) else { return nil }
+        guard let prepared = MessageLinks.prepareLink(HTMLEntities.decode(href)) else { return nil }
+        let short = MessageLinks.shortenedDisplay(domain: prepared.domain)
+        let leading = inner.prefix { $0.isWhitespace }
+        let trailing = inner.reversed().prefix { $0.isWhitespace }
+        return String(leading) + escapeText(short) + String(trailing.reversed())
+    }
+
+    private static func hrefAttribute(in openTag: String) -> String? {
+        guard let key = openTag.range(of: "href", options: [.caseInsensitive]) else { return nil }
+        let scalars = Array(openTag)
+        var cursor = openTag.distance(from: openTag.startIndex, to: key.upperBound)
+        while cursor < scalars.count, scalars[cursor].isWhitespace { cursor += 1 }
+        guard cursor < scalars.count, scalars[cursor] == "=" else { return nil }
+        cursor += 1
+        while cursor < scalars.count, scalars[cursor].isWhitespace { cursor += 1 }
+        guard cursor < scalars.count else { return nil }
+        let quote = scalars[cursor]
+        if quote == "\"" || quote == "'" {
+            cursor += 1
+            let valueStart = cursor
+            while cursor < scalars.count, scalars[cursor] != quote { cursor += 1 }
+            guard cursor < scalars.count else { return nil }
+            return String(scalars[valueStart..<cursor])
+        }
+        let valueStart = cursor
+        while cursor < scalars.count, !scalars[cursor].isWhitespace, scalars[cursor] != ">" { cursor += 1 }
+        return String(scalars[valueStart..<cursor])
+    }
+
+    private static func escapeText(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    private static func appendLayoutStyle(_ html: String) -> String {
+        let style = "<style id=\"lojo-layout\">\(layoutCSS)</style>"
+        if let range = html.range(of: "</body>", options: [.caseInsensitive]) {
+            var copy = html
+            copy.insert(contentsOf: style, at: range.lowerBound)
             return copy
         }
-        return "<!DOCTYPE html><html><head>\(head)</head><body>\(safe)</body></html>"
+        return html + style
+    }
+
+    /// Last in the document so it wins over an author's `white-space: nowrap` and fixed table width.
+    private static var layoutCSS: String {
+        """
+        html, body { max-width: 100% !important; overflow-x: hidden !important; }
+        body, body * { overflow-wrap: anywhere !important; word-wrap: break-word !important; }
+        a, a * { word-break: break-all !important; white-space: normal !important; }
+        table { width: 100% !important; max-width: 100% !important; table-layout: fixed !important; }
+        td, th, div, p, span, pre { max-width: 100% !important; }
+        """
     }
 
     private static var csp: String {
@@ -207,5 +341,81 @@ public enum HTMLDocument {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+}
+
+/// What the sandboxed web view should do with one navigation. A subframe, a form submit, and a
+/// refresh that has not been stripped never open a URL and never ask. Only a real link activation
+/// may open immediately for a trusted sender. VoiceOver and UI tests arrive as `.other` and ask.
+public enum HTMLNavigation: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case linkActivated
+        case other
+        case formSubmitted
+        case formResubmitted
+        case reload
+        case backForward
+    }
+
+    /// `blank` is a nil target frame, which is how `target=_blank` is delivered.
+    public enum Frame: Equatable, Sendable {
+        case main
+        case blank
+        case sub
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case loadDocument
+        case reader(URL, allowDirectOpen: Bool)
+        case ignore
+    }
+
+    public static func decide(url: URL?, kind: Kind, frame: Frame, documentLoaded: Bool) -> Decision {
+        switch kind {
+        case .formSubmitted, .formResubmitted:
+            return .ignore
+        case .linkActivated, .other, .reload, .backForward:
+            break
+        }
+        switch frame {
+        case .sub:
+            return .ignore
+        case .main, .blank:
+            break
+        }
+        if outbound(url), let url {
+            switch kind {
+            case .linkActivated:
+                return .reader(url, allowDirectOpen: true)
+            case .other where documentLoaded:
+                return .reader(url, allowDirectOpen: false)
+            case .other, .reload, .backForward, .formSubmitted, .formResubmitted:
+                return .ignore
+            }
+        }
+        if !documentLoaded, initialDocument(url) {
+            return .loadDocument
+        }
+        return .ignore
+    }
+
+    private static func outbound(_ url: URL?) -> Bool {
+        switch url?.scheme?.lowercased() {
+        case "http", "https", "mailto":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The local message document. Remote http(s) and javascript are not it.
+    private static func initialDocument(_ url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return true }
+        switch scheme {
+        case "http", "https", "javascript":
+            return false
+        default:
+            return true
+        }
     }
 }

@@ -280,6 +280,46 @@ final class MailUITests: XCTestCase {
         }
     }
 
+    /// The Nextdoor notice is verified but not on the trusted list. The message must scroll, and a
+    /// row under the HTML asks before opening.
+    func testNextdoorMessageScrollsAndLinkRowAsks() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
+        if !row.isHittable { app.swipeUp() }
+        row.tap()
+        let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
+        XCTAssertTrue(body.waitForExistence(timeout: 8))
+        _ = waitForNextdoorBody(body, in: app, name: "nextdoor")
+        XCTAssertTrue(app.staticTexts["Verified sender"].waitForExistence(timeout: 4))
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThanOrEqual(body.frame.width, window.width + 2, "message overflows horizontally")
+        let before = body.frame.minY
+        let heading = app.staticTexts["Links in this message"]
+        var scrolled = false
+        for _ in 0..<16 {
+            if heading.exists, heading.isHittable { break }
+            let y = body.frame.minY
+            app.swipeUp()
+            if body.frame.minY < y - 8 { scrolled = true }
+        }
+        XCTAssertTrue(scrolled || body.frame.minY < before - 24, "message did not scroll")
+        XCTAssertTrue(heading.waitForExistence(timeout: 4), "Links in this message is missing")
+        let link = app.buttons.matching(identifier: "mail.message.link").firstMatch
+        if !link.isHittable { _ = reveal(link, in: app, swipes: 4) }
+        XCTAssertTrue(link.waitForExistence(timeout: 4))
+        link.tap()
+        let open = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Open in Safari' OR identifier == 'mail.link.open'")).firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "link row did not ask before opening")
+        let token = NSPredicate(format: "label CONTAINS 'au-to_token' OR label CONTAINS '%%3D'")
+        XCTAssertEqual(app.staticTexts.matching(token).count, 0, "sheet showed the raw tracking URL")
+        let host = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nextdoor.com'"))
+        XCTAssertGreaterThan(host.count, 0, "sheet did not name the host")
+        XCTAssertEqual(app.state, .runningForeground)
+        shot(app, "nextdoor-link-sheet")
+    }
+
     func testToolbarFilterWithSI() {
         let app = launch()
         XCTAssertTrue(app.buttons["si.filter"].waitForExistence(timeout: 8))
@@ -607,6 +647,27 @@ final class MailUITests: XCTestCase {
             _ = sheet.waitForNonExistence(timeout: 4)
         }
         if app.buttons["Copy"].exists {
+            app.swipeDown()
+        }
+    }
+
+    private func waitForNextdoorBody(_ body: XCUIElement, in app: XCUIApplication, name: String) -> String {
+        let start = Date()
+        var shown = ""
+        while Date().timeIntervalSince(start) < 12 {
+            shown = body.label + " " + ((body.value as? String) ?? "")
+            let endOnScreen = app.staticTexts["End of Nextdoor notice"].exists
+            if (shown.contains("End of Nextdoor notice") || endOnScreen), body.frame.height > 400 { return shown }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTFail("\(name) did not grow into a tall message. height=\(body.frame.height) label=\(shown)")
+        return shown
+    }
+
+    private func scrollMessageToTop(_ body: XCUIElement, in app: XCUIApplication) {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<16 {
+            if body.frame.minY >= window.minY, body.frame.minY < window.midY { return }
             app.swipeDown()
         }
     }
