@@ -1,7 +1,7 @@
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import { normalizeMessageId, sha256 } from "../ids.ts";
 import type { Address, Verdicts } from "../types.ts";
-import { htmlToText } from "./html.ts";
+import { htmlToText, stripHiddenHtml } from "./html.ts";
 
 export interface ParsedAttachment {
   id: string;
@@ -118,12 +118,26 @@ export function sesVerdicts(headers: Array<[string, string]>): Verdicts {
   return verdicts;
 }
 
+/** True when hidden elements held text. A hidden image alone does not count, so a normal message is not reformatted. */
+function hiddenTextWasRemoved(html: string): boolean {
+  if (!html) return false;
+  const stripped = stripHiddenHtml(html);
+  if (stripped === html) return false;
+  const words = (value: string) => value.replace(/<[^>]+>/g, "").replace(/\s+/g, "");
+  return words(stripped) !== words(html);
+}
+
 export async function parseMime(raw: Buffer | string): Promise<ParsedInbound> {
   const buffer = typeof raw === "string" ? Buffer.from(raw) : raw;
   const parsed = await simpleParser(buffer);
   const html = typeof parsed.html === "string" ? parsed.html : "";
-  const text = (parsed.text ?? "").trim() || htmlToText(html);
+  const plain = typeof parsed.text === "string" ? parsed.text.trim() : "";
   const contentType = headerString(parsed, "content-type") ?? "";
+  // mailparser's html-to-text keeps display:none and preheader copy. For HTML-only mail that
+  // actually hides something, read the body again after those elements are dropped. A real
+  // text/plain part, and HTML with nothing hidden, stay as mailparser returned them.
+  const htmlOnly = /^\s*text\/html\b/i.test(contentType);
+  const text = hiddenTextWasRemoved(html) && (htmlOnly || !plain) ? htmlToText(html) : plain || htmlToText(html);
   const references = referenceList(parsed.references as string | string[] | undefined);
   const inReplyToRaw = headerString(parsed, "in-reply-to");
   const fromList = asAddressList(parsed.from);

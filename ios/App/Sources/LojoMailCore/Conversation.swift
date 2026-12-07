@@ -117,12 +117,13 @@ public enum MailText {
         return chain
     }
 
-    /// A readable plain-text fallback for HTML-only mail. Scripts, styles and remote content never load.
+    /// A readable plain-text fallback for HTML-only mail. Scripts, styles, and hidden text never reach the reader or SI.
     public static func plainText(fromHTML html: String) -> String {
         var text = html
         for tag in ["script", "style", "head"] {
             text = text.replacingOccurrences(of: "<\(tag)[^>]*>[\\s\\S]*?</\(tag)>", with: "", options: [.regularExpression, .caseInsensitive])
         }
+        text = HiddenHTML.strip(text)
         text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "</(p|div|tr|li|h[1-6])>", with: "\n", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<li[^>]*>", with: "• ", options: [.regularExpression, .caseInsensitive])
@@ -139,6 +140,304 @@ public enum MailText {
         let readable = stripped.replacingOccurrences(of: "\u{00AD}", with: "")
         let flat = readable.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return flat.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Drops elements a reader does not see, including nested content, before plain text is taken.
+/// Visible markup is left in place for the tag-to-text pass.
+private enum HiddenHTML {
+    private struct Frame {
+        var name: String
+        var hidden: Bool
+        var color: String?
+        var background: String?
+    }
+
+    private struct Tag {
+        var name: String
+        var closing: Bool
+        var selfClosing: Bool
+        var passthrough: Bool
+        var attrs: [String: String]
+        var raw: Substring
+        var end: String.Index
+    }
+
+    private static let voidTags: Set<String> = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+    private static let namedColors: [String: String] = [
+        "black": "000000", "silver": "c0c0c0", "gray": "808080", "grey": "808080", "white": "ffffff",
+        "maroon": "800000", "red": "ff0000", "purple": "800080", "fuchsia": "ff00ff", "magenta": "ff00ff",
+        "green": "008000", "lime": "00ff00", "olive": "808000", "yellow": "ffff00", "navy": "000080",
+        "blue": "0000ff", "teal": "008080", "aqua": "00ffff", "cyan": "00ffff", "orange": "ffa500",
+    ]
+    private static let zeroLength = #"^[+-]?(?:0+(?:\.0+)?|\.0+)(?:vmax|vmin|rem|em|ex|ch|vh|vw|px|pt|pc|in|cm|mm|%)?$"#
+
+    static func strip(_ html: String) -> String {
+        var out = ""
+        out.reserveCapacity(html.count)
+        var stack = [Frame(name: "", hidden: false, color: nil, background: nil)]
+        var index = html.startIndex
+        while index < html.endIndex {
+            guard let lt = html[index...].firstIndex(of: "<") else {
+                append(html[index...], stack: stack, to: &out)
+                break
+            }
+            if lt > index { append(html[index..<lt], stack: stack, to: &out) }
+            guard let tag = readTag(html, at: lt), tag.end > lt else {
+                append(html[lt...lt], stack: stack, to: &out)
+                index = html.index(after: lt)
+                continue
+            }
+            index = tag.end
+            if tag.passthrough {
+                if stack.last?.hidden != true { out.append(contentsOf: tag.raw) }
+                continue
+            }
+            if tag.closing {
+                if let closeAt = stack.lastIndex(where: { $0.name == tag.name }), closeAt > 0 {
+                    let closing = stack[closeAt]
+                    stack.removeSubrange(closeAt...)
+                    if !closing.hidden { out.append(contentsOf: tag.raw) }
+                } else if stack.last?.hidden != true {
+                    out.append(contentsOf: tag.raw)
+                }
+                continue
+            }
+            let parent = stack[stack.count - 1]
+            let decls = styleDecls(tag.attrs["style"] ?? "")
+            let hidden = parent.hidden || elementHidden(tag.attrs, decls)
+            if !hidden { out.append(contentsOf: tag.raw) }
+            if !tag.selfClosing, !voidTags.contains(tag.name) {
+                stack.append(Frame(
+                    name: tag.name,
+                    hidden: hidden,
+                    color: colorOf(tag.attrs, decls) ?? parent.color,
+                    background: backgroundOf(tag.attrs, decls) ?? parent.background
+                ))
+            }
+        }
+        return out
+    }
+
+    private static func append(_ text: Substring, stack: [Frame], to out: inout String) {
+        guard let frame = stack.last, !frame.hidden else { return }
+        if let color = frame.color, let background = frame.background, color == background { return }
+        out.append(contentsOf: text)
+    }
+
+    private static func elementHidden(_ attrs: [String: String], _ decls: [String: String]) -> Bool {
+        if attrs["hidden"] != nil { return true }
+        if isAriaHidden(attrs["aria-hidden"]) { return true }
+        if let cls = attrs["class"], isPreheaderClass(cls) { return true }
+        return styleHides(decls)
+    }
+
+    private static func isAriaHidden(_ value: String?) -> Bool {
+        guard let value else { return false }
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty || normalized == "true" || normalized == "hidden"
+    }
+
+    private static func isPreheaderClass(_ value: String) -> Bool {
+        for token in value.split(whereSeparator: { $0.isWhitespace }) {
+            let name = token.lowercased()
+            if name.contains("preheader") || name.contains("preview-text") || name.contains("preview_text") || name == "previewtext" || name == "email-preview" {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func styleHides(_ decls: [String: String]) -> Bool {
+        if decls["display"] == "none" { return true }
+        if decls["visibility"] == "hidden" { return true }
+        if let opacity = decls["opacity"], isZero(opacity) { return true }
+        if let fontSize = decls["font-size"], isZero(fontSize) { return true }
+        if let maxHeight = decls["max-height"], isZero(maxHeight), decls["overflow"] == "hidden" { return true }
+        return false
+    }
+
+    private static func isZero(_ value: String) -> Bool {
+        value.range(of: zeroLength, options: .regularExpression) != nil
+    }
+
+    private static func styleDecls(_ style: String) -> [String: String] {
+        var map: [String: String] = [:]
+        for part in style.split(separator: ";", omittingEmptySubsequences: true) {
+            guard let colon = part.firstIndex(of: ":"), colon > part.startIndex else { continue }
+            let key = part[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            map[key] = cssValue(String(part[part.index(after: colon)...]))
+        }
+        return map
+    }
+
+    private static func cssValue(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.lowercased().hasSuffix("!important") {
+            value = String(value.dropLast("!important".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value.lowercased()
+    }
+
+    private static func colorOf(_ attrs: [String: String], _ decls: [String: String]) -> String? {
+        if let styled = decls["color"], let color = parseColor(styled) { return color }
+        if let attr = attrs["color"] { return parseColor(attr) }
+        return nil
+    }
+
+    private static func backgroundOf(_ attrs: [String: String], _ decls: [String: String]) -> String? {
+        for key in ["background-color", "background"] {
+            if let raw = decls[key], let color = parseColor(raw) { return color }
+        }
+        if let bgcolor = attrs["bgcolor"] { return parseColor(bgcolor) }
+        return nil
+    }
+
+    private static func parseColor(_ raw: String) -> String? {
+        let value = cssValue(raw)
+        if value.isEmpty || value == "transparent" { return nil }
+        if let named = namedColors[value] { return named }
+        if value.hasPrefix("#") {
+            let hex = String(value.dropFirst())
+            let chars = Array(hex)
+            switch chars.count {
+            case 3, 4:
+                if chars.count == 4, chars[3] != "f" { return nil }
+                return chars.prefix(3).map { "\($0)\($0)" }.joined()
+            case 6:
+                return hex
+            case 8:
+                if !hex.hasSuffix("ff") { return nil }
+                return String(hex.prefix(6))
+            default:
+                return nil
+            }
+        }
+        guard value.hasPrefix("rgb"), let open = value.firstIndex(of: "("), let close = value.lastIndex(of: ")"), open < close else { return nil }
+        let body = value[value.index(after: open)..<close]
+        let parts = body.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 3 || parts.count == 4 else { return nil }
+        if parts.count == 4, let alpha = parts.last, !isOpaque(alpha) { return nil }
+        let channels = parts.prefix(3).compactMap { channel($0) }
+        guard channels.count == 3 else { return nil }
+        return channels.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func channel(_ raw: some StringProtocol) -> Int? {
+        if raw.hasSuffix("%") {
+            guard let n = Double(raw.dropLast()) else { return nil }
+            return clamp(Int((n / 100 * 255).rounded()))
+        }
+        guard let n = Double(raw) else { return nil }
+        return clamp(Int(n.rounded()))
+    }
+
+    private static func clamp(_ n: Int) -> Int {
+        min(255, max(0, n))
+    }
+
+    private static func isOpaque(_ alpha: some StringProtocol) -> Bool {
+        if alpha.hasSuffix("%") {
+            guard let n = Double(alpha.dropLast()) else { return false }
+            return n >= 100
+        }
+        guard let n = Double(alpha) else { return false }
+        return n >= 1
+    }
+
+    private static func readTag(_ html: String, at start: String.Index) -> Tag? {
+        guard html[start] == "<" else { return nil }
+        if html[start...].hasPrefix("<!--") {
+            let from = html.index(start, offsetBy: 4)
+            if let range = html.range(of: "-->", range: from..<html.endIndex) {
+                return pass(html[start..<range.upperBound], end: range.upperBound)
+            }
+            return pass(html[start...], end: html.endIndex)
+        }
+        let mark = html.index(after: start)
+        if mark < html.endIndex, html[mark] == "!" || html[mark] == "?" {
+            guard let close = html[mark...].firstIndex(of: ">") else { return nil }
+            let end = html.index(after: close)
+            return pass(html[start..<end], end: end)
+        }
+        var j = html.index(after: start)
+        var closing = false
+        if j < html.endIndex, html[j] == "/" {
+            closing = true
+            j = html.index(after: j)
+        }
+        let nameStart = j
+        while j < html.endIndex, isTagNameChar(html[j]) { j = html.index(after: j) }
+        if j == nameStart { return nil }
+        let name = html[nameStart..<j].lowercased()
+        if j < html.endIndex {
+            let boundary = html[j]
+            if boundary != ">", boundary != "/", !isSpace(boundary) { return nil }
+        } else {
+            return nil
+        }
+        var attrs: [String: String] = [:]
+        var selfClosing = false
+        while j < html.endIndex {
+            while j < html.endIndex, isSpace(html[j]) { j = html.index(after: j) }
+            if j >= html.endIndex { return nil }
+            if html[j] == ">" {
+                j = html.index(after: j)
+                break
+            }
+            if html[j] == "/" {
+                let next = html.index(after: j)
+                if next < html.endIndex, html[next] == ">" {
+                    selfClosing = true
+                    j = html.index(after: next)
+                    break
+                }
+                return nil
+            }
+            let attrStart = j
+            while j < html.endIndex, isAttrNameChar(html[j]) { j = html.index(after: j) }
+            if j == attrStart { return nil }
+            let attrName = html[attrStart..<j].lowercased()
+            while j < html.endIndex, isSpace(html[j]) { j = html.index(after: j) }
+            var value = ""
+            if j < html.endIndex, html[j] == "=" {
+                j = html.index(after: j)
+                while j < html.endIndex, isSpace(html[j]) { j = html.index(after: j) }
+                if j < html.endIndex, html[j] == "\"" || html[j] == "'" {
+                    let quote = html[j]
+                    j = html.index(after: j)
+                    let valueStart = j
+                    while j < html.endIndex, html[j] != quote { j = html.index(after: j) }
+                    value = String(html[valueStart..<j])
+                    if j < html.endIndex, html[j] == quote { j = html.index(after: j) }
+                } else {
+                    let valueStart = j
+                    while j < html.endIndex, !isSpace(html[j]), html[j] != ">" { j = html.index(after: j) }
+                    value = String(html[valueStart..<j])
+                }
+            }
+            if attrs[attrName] == nil { attrs[attrName] = HTMLEntities.decode(value) }
+        }
+        guard j > start else { return nil }
+        return Tag(name: name, closing: closing, selfClosing: selfClosing, passthrough: false, attrs: attrs, raw: html[start..<j], end: j)
+    }
+
+    private static func pass(_ raw: Substring, end: String.Index) -> Tag {
+        Tag(name: "", closing: false, selfClosing: false, passthrough: true, attrs: [:], raw: raw, end: end)
+    }
+
+    private static func isSpace(_ c: Character) -> Bool {
+        c == " " || c == "\n" || c == "\r" || c == "\t" || c == "\u{000C}"
+    }
+
+    private static func isTagNameChar(_ c: Character) -> Bool {
+        guard let v = c.asciiValue else { return false }
+        return (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
+    }
+
+    private static func isAttrNameChar(_ c: Character) -> Bool {
+        isTagNameChar(c) || c == "-" || c == ":" || c == "_"
     }
 }
 

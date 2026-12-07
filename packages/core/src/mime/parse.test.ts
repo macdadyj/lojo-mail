@@ -37,6 +37,55 @@ test("htmlToText drops tags and scripts", () => {
   assert.match(text, /Hello there/);
 });
 
+test("htmlToText drops hidden elements before the mail handler stores parsed text", () => {
+  assert.equal(htmlToText("<div style='display:none'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div style='visibility:hidden'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div style='visibility: hidden'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<span style='font-size:0'>X</span>Y"), "Y");
+  assert.equal(htmlToText("<span style='font-size: 0px'>X</span>Y"), "Y");
+  assert.equal(htmlToText("<div style='opacity:0'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div style='max-height:0;overflow:hidden'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div style='overflow: hidden; max-height: 0px'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div hidden>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div aria-hidden='true'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div class='preheader'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div class='foo preview-text bar'>X</div>Y"), "Y");
+  assert.equal(htmlToText("<div style='display:none'><span>X</span><div>Z</div></div>Y"), "Y");
+  assert.equal(htmlToText("<DIV STYLE='DISPLAY:NONE'>X</DIV>Y"), "Y");
+  assert.equal(htmlToText("<div style='display&#58;none'>X</div>Y"), "Y");
+  assert.equal(htmlToText('<div bgcolor="white"><span style="color:#fff">X</span>Y</div>'), "Y");
+  assert.equal(htmlToText('<p style="color:#ffffff;background-color:#ffffff">X</p>Y'), "Y");
+  assert.equal(htmlToText('<p style="color:black;background:white">Hello</p>'), "Hello");
+  assert.equal(htmlToText("<div style='font-size:16px'>Hello</div>"), "Hello");
+  assert.equal(htmlToText("<div style='max-height:0'>Hello</div>"), "Hello");
+  assert.equal(htmlToText("<p>See you Tuesday.</p>"), "See you Tuesday.");
+  assert.equal(htmlToText("<div aria-hidden='false'>Keep</div>"), "Keep");
+  assert.equal(htmlToText("<p>Hello <b>there</b></p>"), "Hello there");
+});
+
+test("html-only mail without hidden elements keeps mailparser's readable text", async () => {
+  const parsed = await parseMime(fixture("html-only.eml"));
+  assert.equal(parsed.text, "The gate code is 4412.\n\nIt changes Monday.");
+});
+
+test("html-only mail does not keep a hidden preheader in parsed text", async () => {
+  const raw = [
+    "From: Ada <ada@example.com>",
+    "To: lojo@cyberphysical.us",
+    "Subject: Hello",
+    "Date: Tue, 01 Dec 2026 12:00:00 +0000",
+    "Message-ID: <hidden-preheader@example.com>",
+    "MIME-Version: 1.0",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    "<html><body><div style='display:none'>SECRET</div><p>Visible line</p></body></html>",
+    "",
+  ].join("\r\n");
+  const parsed = await parseMime(raw);
+  assert.equal(parsed.text.includes("SECRET"), false);
+  assert.match(parsed.text, /Visible line/);
+});
+
 test("bulk mail is detected from list headers", async () => {
   const newsletter = await parseMime(fixture("newsletter.eml"));
   assert.equal(isBulk(newsletter), true);

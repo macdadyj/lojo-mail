@@ -3,6 +3,7 @@ import type { BlobStore } from "../blob/store.ts";
 import { rulesContext, serverOpen, serverSeal, type KeyWrapper } from "../crypto/server-seal.ts";
 import { MailError } from "../errors.ts";
 import { newId, utcDay } from "../ids.ts";
+import { stripHiddenHtml } from "../mime/html.ts";
 import { saveRules } from "../rules/engine.ts";
 import type { Rule, RulesDocument } from "../rules/types.ts";
 import { parseRulesDocument, ruleFingerprint } from "../rules/validate.ts";
@@ -368,8 +369,8 @@ export function siReplyPrompt(input: { tone?: string; instruction?: string; from
     user: replyUser({
       from: input.from,
       subject: input.subject,
-      sourceText: input.sourceText.slice(0, 4000),
-      threadText: input.threadText.slice(0, 4000),
+      sourceText: stripHiddenHtml(input.sourceText).slice(0, 4000),
+      threadText: stripHiddenHtml(input.threadText).slice(0, 4000),
     }),
   };
 }

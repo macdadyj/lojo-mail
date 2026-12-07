@@ -186,6 +186,32 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(MailText.plainText(fromHTML: html), "Hi Jon\n• One")
     }
 
+    func testPlainTextDropsHiddenElements() {
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='display:none'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='visibility:hidden'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='visibility: hidden'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<span style='font-size:0'>X</span>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<span style='font-size: 0px'>X</span>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='opacity:0'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='max-height:0;overflow:hidden'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='overflow: hidden; max-height: 0px'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div hidden>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div aria-hidden='true'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div class='preheader'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div class='foo preview-text bar'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='display:none'><span>X</span><div>Z</div></div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<DIV STYLE='DISPLAY:NONE'>X</DIV>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='display&#58;none'>X</div>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div bgcolor=\"white\"><span style=\"color:#fff\">X</span>Y</div>"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<p style=\"color:#ffffff;background-color:#ffffff\">X</p>Y"), "Y")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<p style=\"color:black;background:white\">Hello</p>"), "Hello")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='font-size:16px'>Hello</div>"), "Hello")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div style='max-height:0'>Hello</div>"), "Hello")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<div aria-hidden='false'>Keep</div>"), "Keep")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<p>See you Tuesday.</p>"), "See you Tuesday.")
+        XCTAssertEqual(MailText.plainText(fromHTML: "<p>Hello <b>there</b>.</p>"), "Hello there.")
+    }
+
     func testBaseURLValidation() {
         XCTAssertNotNil(APIClient.validatedBaseURL("https://zp7h9ytl28.execute-api.us-east-1.amazonaws.com/"))
         XCTAssertNotNil(APIClient.validatedBaseURL("http://127.0.0.1:8787"))
