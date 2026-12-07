@@ -33,6 +33,15 @@ public enum SiLabels {
             }.joined(separator: " ")
         }
     }
+
+    /// Folder menu title. A label whose name is already a folder ("junk" / Junk) is prefixed so the two buttons are not the same.
+    public static func menuTitle(_ label: String) -> String {
+        let titled = title(label)
+        if Folder.allCases.contains(where: { $0.title.caseInsensitiveCompare(titled) == .orderedSame }) {
+            return "Label \(titled)"
+        }
+        return titled
+    }
 }
 
 public struct SiAction: Codable, Sendable, Hashable, Equatable {

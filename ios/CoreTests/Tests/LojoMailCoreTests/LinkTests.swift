@@ -232,6 +232,12 @@ final class LinkTests: XCTestCase {
         let plainVisible = visible(plain)
         XCTAssertFalse(plainVisible.contains("%3D"), plainVisible)
         XCTAssertFalse(plainVisible.contains("au-to_token"), plainVisible)
+        let spoken = MessageLinks.spokenText(NextdoorNotice.plainText)
+        XCTAssertFalse(spoken.contains("%3D"), spoken)
+        XCTAssertFalse(spoken.contains("au-to_token"), spoken)
+        XCTAssertTrue(spoken.contains("nextdoor.com…"))
+        XCTAssertEqual(SiLabels.menuTitle("junk"), "Label Junk")
+        XCTAssertEqual(SiLabels.menuTitle("church"), "Church")
         XCTAssertTrue(plainVisible.contains(NextdoorNotice.endMarker))
         XCTAssertTrue(plainVisible.contains("("))
 

@@ -156,6 +156,16 @@ public enum MessageLinks {
         text.count >= longURLDisplayLimit && isURLText(text)
     }
 
+    /// Plain text for VoiceOver and the web view's label. Long URLs are the short host form, not the raw tracking string.
+    public static func spokenText(_ text: String) -> String {
+        messageParts(text: text, html: nil).map { part in
+            switch part {
+            case .text(let text): text
+            case .link(let link): link.text
+            }
+        }.joined()
+    }
+
     /// Copy for the confirmation sheet. A long URL is the host plus an ellipsis; Open still uses the full URL.
     public static func confirmationDetail(for url: URL) -> String {
         let absolute = url.absoluteString

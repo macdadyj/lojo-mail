@@ -103,9 +103,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.plainText = plainText
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
-        if view.accessibilityLabel == "Loading message", !plainText.isEmpty {
-            view.accessibilityLabel = plainText
-            view.accessibilityValue = plainText
+        let spoken = MessageLinks.spokenText(plainText)
+        if view.accessibilityLabel == "Loading message", !spoken.isEmpty {
+            view.accessibilityLabel = spoken
+            view.accessibilityValue = spoken
         }
         let key = "\(scheme.rawValue)\n\(html)"
         guard context.coordinator.loadedKey != key else { return }
