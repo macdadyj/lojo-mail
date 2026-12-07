@@ -8,7 +8,7 @@ struct HTMLMessageView: View {
     var html: String
     var plainText: String
     var identifier: String
-    var onLink: (URL) -> Void
+    var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -44,7 +44,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     var plainText: String
     var identifier: String
     @Binding var height: CGFloat
-    var onLink: (URL) -> Void
+    var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -139,35 +139,35 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var height: Binding<CGFloat>
-        var onLink: (URL) -> Void
+        var onLink: (URL, Bool) -> Void
         var onFailure: () -> Void
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
 
-        init(height: Binding<CGFloat>, onLink: @escaping (URL) -> Void, onFailure: @escaping () -> Void) {
+        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
             self.onLink = onLink
             self.onFailure = onFailure
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let url = navigationAction.request.url
-            // A finger tap arrives as .linkActivated. VoiceOver and the UI test activate the same
-            // link as .other. The web view never loads it; the reader confirms or opens it.
-            if Self.isOutboundLink(url) || navigationAction.navigationType == .linkActivated {
-                if let url { onLink(url) }
-                decisionHandler(.cancel)
-                return
-            }
-            // The first non-link load is the document from loadHTMLString. Its URL scheme
-            // varies by iOS release (about:blank, applewebdata, or none). Later loads are cancelled.
-            if !allowedDocumentLoad, Self.allowsInitialLoad(url) {
+            let decision = HTMLNavigation.decide(
+                url: navigationAction.request.url,
+                kind: Self.kind(navigationAction.navigationType),
+                frame: Self.frame(navigationAction),
+                documentLoaded: allowedDocumentLoad
+            )
+            switch decision {
+            case .loadDocument:
                 allowedDocumentLoad = true
                 decisionHandler(.allow)
-                return
+            case .reader(let url, let allowDirectOpen):
+                onLink(url, allowDirectOpen)
+                decisionHandler(.cancel)
+            case .ignore:
+                decisionHandler(.cancel)
             }
-            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -204,20 +204,22 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
         }
 
-        private static func isOutboundLink(_ url: URL?) -> Bool {
-            switch url?.scheme?.lowercased() {
-            case "http", "https", "mailto": true
-            default: false
+        private static func kind(_ type: WKNavigationType) -> HTMLNavigation.Kind {
+            switch type {
+            case .linkActivated: .linkActivated
+            case .formSubmitted: .formSubmitted
+            case .formResubmitted: .formResubmitted
+            case .backForward: .backForward
+            case .reload: .reload
+            case .other: .other
+            @unknown default: .other
             }
         }
 
-        /// Remote http(s) and javascript URLs are refused. Every other scheme is the local document.
-        private static func allowsInitialLoad(_ url: URL?) -> Bool {
-            guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return true }
-            switch scheme {
-            case "http", "https", "javascript": return false
-            default: return true
-            }
+        /// A nil target frame is `target=_blank`. Anything that is not the main frame is a subframe.
+        private static func frame(_ action: WKNavigationAction) -> HTMLNavigation.Frame {
+            guard let target = action.targetFrame else { return .blank }
+            return target.isMainFrame ? .main : .sub
         }
 
         private static func cancelled(_ error: Error) -> Bool {

@@ -604,7 +604,7 @@ struct MessageCard<MessageMenu: View>: View {
         switch bodyState {
         case .opened:
             if let html, !htmlFailed {
-                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openMessageLink) {
+                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openHTMLLink) {
                     htmlFailed = true
                 }
             } else if let rendered = fallbackParts, !rendered.isEmpty {
@@ -648,25 +648,32 @@ struct MessageCard<MessageMenu: View>: View {
     private func selectable(_ text: AttributedString) -> some View {
         SelectableMessageBody(attributed: text, accessibilityIdentifier: bodyIdentifier, onSelection: { next in
             if selectedText.wrappedValue != next { selectedText.wrappedValue = next }
-        }, onLink: openMessageLink)
+        }, onLink: { openMessageLink($0) })
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .clipped()
+    }
+
+    /// Plain text is a real tap, so a verified trusted sender may open immediately.
+    private func openMessageLink(_ url: URL) {
+        openMessageLink(url, allowDirectOpen: true)
+    }
+
+    /// HTML from the web view. `allowDirectOpen` is true only for `navigationType == .linkActivated`.
+    /// VoiceOver and the UI test arrive as `.other` and always ask, even for a trusted sender.
+    private func openHTMLLink(_ url: URL, _ allowDirectOpen: Bool) {
+        openMessageLink(url, allowDirectOpen: allowDirectOpen)
     }
 
     /// Plain text hands over a confirm-marker. HTML mail hands over the raw href. Both go through
     /// `MessageLinks.activation`, so an untrusted sender confirms and http(s) is unwrapped and limited
     /// to a public host before Safari or Mail can open it.
-    private func openMessageLink(_ url: URL) {
-        guard let activation = MessageLinks.activation(for: url, linksOpenDirectly: linksOpenDirectly) else { return }
+    private func openMessageLink(_ url: URL, allowDirectOpen: Bool) {
+        let direct = linksOpenDirectly && allowDirectOpen
+        guard let activation = MessageLinks.activation(for: url, linksOpenDirectly: direct) else { return }
         switch activation {
         case .confirm(let destination):
-            if let guarded = GuardedLink(marker: url) {
+            if let guarded = GuardedLink(marker: url) ?? GuardedLink(url: destination) {
                 pendingLink = guarded
-                return
-            }
-            if !linksOpenDirectly, let guarded = GuardedLink(url: destination) {
-                pendingLink = guarded
-                return
             }
         case .open(let destination):
             UIApplication.shared.open(destination)

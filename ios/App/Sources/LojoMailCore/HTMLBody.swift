@@ -151,6 +151,7 @@ public enum HTMLDocument {
         text = replace(text, "<base\\b[^>]*>", "")
         text = replace(text, "<link\\b[^>]*>", "")
         text = replace(text, "<meta\\b[^>]*http-equiv\\s*=\\s*['\"]?refresh['\"]?[^>]*>", "")
+        text = replace(text, "\\s+formaction\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "")
         text = replace(text, "\\s+on[a-zA-Z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "")
         text = replace(text, "(href|src)\\s*=\\s*(['\"])\\s*javascript:[^'\"]*\\2", "$1=$2#$2")
         text = replace(text, "(href|src)\\s*=\\s*javascript:[^\\s>]+", "$1=\"#\"")
@@ -340,5 +341,81 @@ public enum HTMLDocument {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return text }
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+}
+
+/// What the sandboxed web view should do with one navigation. A subframe, a form submit, and a
+/// refresh that has not been stripped never open a URL and never ask. Only a real link activation
+/// may open immediately for a trusted sender. VoiceOver and UI tests arrive as `.other` and ask.
+public enum HTMLNavigation: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case linkActivated
+        case other
+        case formSubmitted
+        case formResubmitted
+        case reload
+        case backForward
+    }
+
+    /// `blank` is a nil target frame, which is how `target=_blank` is delivered.
+    public enum Frame: Equatable, Sendable {
+        case main
+        case blank
+        case sub
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case loadDocument
+        case reader(URL, allowDirectOpen: Bool)
+        case ignore
+    }
+
+    public static func decide(url: URL?, kind: Kind, frame: Frame, documentLoaded: Bool) -> Decision {
+        switch kind {
+        case .formSubmitted, .formResubmitted:
+            return .ignore
+        case .linkActivated, .other, .reload, .backForward:
+            break
+        }
+        switch frame {
+        case .sub:
+            return .ignore
+        case .main, .blank:
+            break
+        }
+        if outbound(url), let url {
+            switch kind {
+            case .linkActivated:
+                return .reader(url, allowDirectOpen: true)
+            case .other where documentLoaded:
+                return .reader(url, allowDirectOpen: false)
+            case .other, .reload, .backForward, .formSubmitted, .formResubmitted:
+                return .ignore
+            }
+        }
+        if !documentLoaded, initialDocument(url) {
+            return .loadDocument
+        }
+        return .ignore
+    }
+
+    private static func outbound(_ url: URL?) -> Bool {
+        switch url?.scheme?.lowercased() {
+        case "http", "https", "mailto":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The local message document. Remote http(s) and javascript are not it.
+    private static func initialDocument(_ url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return true }
+        switch scheme {
+        case "http", "https", "javascript":
+            return false
+        default:
+            return true
+        }
     }
 }
