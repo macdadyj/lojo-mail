@@ -349,8 +349,14 @@ private final class HTMLLinkControl: UIControl {
     var onTap: ((URL) -> Void)?
     private let tap = UITapGestureRecognizer()
     private let longPress = UILongPressGestureRecognizer()
-    private var boundPans: [UIPanGestureRecognizer] = []
+    private var startInWindow: CGPoint?
+    private var beganAt: TimeInterval = 0
+    private var moved = false
     private var armed = false
+    /// A finger that travels farther than this is a scroll, not a tap.
+    private let maxTravel: CGFloat = 12
+    /// At least this long is a long press, which must not open the link.
+    private let maxTapDuration: TimeInterval = 0.4
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -360,11 +366,12 @@ private final class HTMLLinkControl: UIControl {
         isUserInteractionEnabled = true
         tap.addTarget(self, action: #selector(tapped))
         tap.cancelsTouchesInView = false
-        longPress.addTarget(self, action: #selector(held))
-        longPress.minimumPressDuration = 0.45
-        longPress.allowableMovement = 12
+        longPress.minimumPressDuration = maxTapDuration
+        longPress.allowableMovement = maxTravel
         longPress.cancelsTouchesInView = false
-        // A hold must not open. The tap waits until this recognizer fails, which a short tap does.
+        // The tap waits until a hold fails. It does not wait on the scroll pan: that pan
+        // stays possible through a stationary tap and would swallow every one. Movement
+        // still fails the tap, and a pan is free to scroll because neither recognizer cancels touches.
         tap.require(toFail: longPress)
         addGestureRecognizer(longPress)
         addGestureRecognizer(tap)
@@ -376,32 +383,37 @@ private final class HTMLLinkControl: UIControl {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        bindScrollPans()
+        guard let web = superview as? WKWebView, web.scrollView.panGestureRecognizer.isEnabled else { return }
+        tap.require(toFail: web.scrollView.panGestureRecognizer)
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        bindScrollPans()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        startInWindow = touches.first?.location(in: nil)
+        beganAt = touches.first?.timestamp ?? 0
+        moved = false
     }
 
-    /// The tap waits until the pan fails. A swipe therefore scrolls and does not open the link.
-    /// The web view's own pan is included when it is enabled. Message scrolling is the enclosing scroll view.
-    private func bindScrollPans() {
-        var pans: [UIPanGestureRecognizer] = []
-        if let web = superview as? WKWebView, web.scrollView.panGestureRecognizer.isEnabled {
-            pans.append(web.scrollView.panGestureRecognizer)
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        guard let start = startInWindow, let point = touches.first?.location(in: nil) else { return }
+        if hypot(point.x - start.x, point.y - start.y) > maxTravel { moved = true }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        let duration = (touches.first?.timestamp ?? beganAt) - beganAt
+        let inside = touches.first.map { bounds.contains($0.location(in: self)) } ?? false
+        // Touch-up inside, after little or no movement, and not a long press.
+        // touchesCancelled (the scroll view took the pan) does not reach here.
+        if !moved, inside, duration >= 0, duration < maxTapDuration {
+            fire()
         }
-        var current: UIView? = superview
-        while let view = current {
-            if let scroll = view as? UIScrollView, scroll.isScrollEnabled, scroll.panGestureRecognizer.isEnabled {
-                pans.append(scroll.panGestureRecognizer)
-            }
-            current = view.superview
-        }
-        for pan in pans where !boundPans.contains(where: { $0 === pan }) {
-            tap.require(toFail: pan)
-            boundPans.append(pan)
-        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        moved = true
     }
 
     override func accessibilityActivate() -> Bool {
@@ -411,10 +423,6 @@ private final class HTMLLinkControl: UIControl {
 
     @objc private func tapped() {
         fire()
-    }
-
-    @objc private func held() {
-        // Recognized so a long press fails the tap. It must not open the link.
     }
 
     private func fire() {
