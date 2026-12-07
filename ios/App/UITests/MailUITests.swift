@@ -29,11 +29,12 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients.text").count, 0)
         XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
         XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
+        XCTAssertEqual(identified(app, "compose.send.toolbar").count, 1)
 
-        let sends = app.buttons.matching(identifier: "compose.send")
-        XCTAssertEqual(identified(app, "compose.send").count, 1, "Approve and send should not share its identifier with a container")
-        let send = sends.firstMatch
-        XCTAssertTrue(send.waitForExistence(timeout: 6))
+        let sends = revealIdentifier(app, "compose.send")
+        XCTAssertEqual(sends.count, 1, "Approve and send should be one button, not a container as well")
+        let send = app.buttons["compose.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
         send.tap()
         let confirm = app.buttons["Send to these addresses"].firstMatch
         let cancel = app.buttons["Cancel"].firstMatch
@@ -55,6 +56,18 @@ final class MailUITests: XCTestCase {
 
     private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
         app.descendants(matching: .any).matching(identifier: identifier)
+    }
+
+    /// The form button sits below the message. It is not in the accessibility tree until the list scrolls to it.
+    private func revealIdentifier(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
+        var query = identified(app, identifier)
+        if query.firstMatch.exists { return query }
+        for _ in 0..<8 {
+            app.swipeUp()
+            query = identified(app, identifier)
+            if query.firstMatch.exists { return query }
+        }
+        return query
     }
 
     func testTabsDoNotIncludeReview() {
