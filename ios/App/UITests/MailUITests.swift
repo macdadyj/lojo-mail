@@ -13,26 +13,39 @@ final class MailUITests: XCTestCase {
         app.launchEnvironment = ["LOJO_DRAFT": "drf_uitest_added"]
         app.launch()
 
-        let banner = app.staticTexts["compose.assistant-recipients"]
-        XCTAssertTrue(banner.waitForExistence(timeout: 8), "The warning banner did not appear when the draft opened")
-        XCTAssertTrue(banner.label.contains("quoted-spy@outside.example"))
-        XCTAssertTrue(banner.label.contains("blind-spy@outside.example"))
-        XCTAssertTrue(banner.label.contains("not on the original thread"))
+        let banners = identified(app, "compose.assistant-recipients")
+        XCTAssertTrue(banners.firstMatch.waitForExistence(timeout: 8), "The warning banner did not appear when the draft opened")
+        XCTAssertEqual(banners.count, 1, "VoiceOver should land on one banner element")
+        let spoken = banners.firstMatch.label
+        XCTAssertTrue(spoken.contains("quoted-spy@outside.example"))
+        XCTAssertTrue(spoken.contains("blind-spy@outside.example"))
+        XCTAssertTrue(spoken.contains("not on the original thread"))
+        let sentences = identified(app, "compose.assistant-recipients.text")
+        XCTAssertLessThanOrEqual(sentences.count, 1, "The banner sentence must not also be the icon")
+        if sentences.count == 1 {
+            XCTAssertTrue(sentences.firstMatch.label.contains("quoted-spy@outside.example"))
+        }
+        XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients").count, 0)
+        XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients.text").count, 0)
         XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
         XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
 
-        tapApproveAndSend(app)
+        let sends = app.buttons.matching(identifier: "compose.send")
+        XCTAssertEqual(identified(app, "compose.send").count, 1, "Approve and send should not share its identifier with a container")
+        let send = sends.firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 6))
+        send.tap()
         let confirm = app.buttons["Send to these addresses"].firstMatch
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 6), "The confirm button did not appear")
         XCTAssertTrue(cancel.waitForExistence(timeout: 2))
         cancel.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(banner.exists)
+        XCTAssertTrue(banners.firstMatch.exists)
         XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
         XCTAssertFalse(app.staticTexts["Sent"].exists)
 
-        tapApproveAndSend(app)
+        send.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
@@ -40,23 +53,8 @@ final class MailUITests: XCTestCase {
         shot(app, "after-assistant-recipient-confirm")
     }
 
-    /// The paper-plane control shares `compose.send` with a container that does not open the dialog.
-    private func tapApproveAndSend(_ app: XCUIApplication) {
-        let bar = app.navigationBars.buttons["Approve and send"]
-        if bar.waitForExistence(timeout: 4), bar.isHittable {
-            bar.tap()
-            return
-        }
-        let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "Approve and send"))
-        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 4), "Approve and send is missing")
-        for index in 0..<buttons.count {
-            let button = buttons.element(boundBy: index)
-            if button.isHittable {
-                button.tap()
-                return
-            }
-        }
-        buttons.firstMatch.tap()
+    private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
     }
 
     func testTabsDoNotIncludeReview() {

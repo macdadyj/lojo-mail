@@ -17,6 +17,20 @@ final class ComposeChromeTests: XCTestCase {
         XCTAssertEqual(ComposeField.allCases.map(\.accessibilityLabel), ["To", "Cc", "Bcc", "Subject", "Message"])
     }
 
+    func testAssistantBannerAndSendIdentifiersDoNotCollide() {
+        let identifiers = [
+            ComposeChrome.assistantBannerIdentifier,
+            ComposeChrome.assistantBannerTextIdentifier,
+            ComposeChrome.approveAndSendIdentifier,
+            ComposeChrome.approveAndSendToolbarIdentifier,
+        ]
+        XCTAssertEqual(Set(identifiers).count, identifiers.count)
+        XCTAssertEqual(ComposeChrome.assistantBannerIdentifier, "compose.assistant-recipients")
+        XCTAssertEqual(ComposeChrome.assistantBannerTextIdentifier, "compose.assistant-recipients.text")
+        XCTAssertEqual(ComposeChrome.approveAndSendIdentifier, "compose.send")
+        XCTAssertNotEqual(ComposeChrome.approveAndSendIdentifier, ComposeChrome.approveAndSendToolbarIdentifier)
+    }
+
     func testEditorGrowsForAccessibilitySizesAndDoesNotSend() {
         XCTAssertGreaterThan(ComposeChrome.editorMinHeight(accessibilitySize: true), ComposeChrome.editorMinHeight(accessibilitySize: false))
         XCTAssertGreaterThan(ComposeChrome.bodyLineSpacing, 0)

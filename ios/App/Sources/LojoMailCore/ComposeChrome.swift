@@ -11,6 +11,14 @@ public enum ComposeChrome {
     public static let placeholder = "Write your message"
     public static let approvalNote = "Nothing sends until you approve it."
 
+    /// The warning VoiceOver reads as one element. The sentence and the send button do not reuse it.
+    public static let assistantBannerIdentifier = "compose.assistant-recipients"
+    /// The sentence inside the warning, including the addresses. Not the icon.
+    public static let assistantBannerTextIdentifier = "compose.assistant-recipients.text"
+    /// The form's Approve and send button. The toolbar paper plane uses a different identifier.
+    public static let approveAndSendIdentifier = "compose.send"
+    public static let approveAndSendToolbarIdentifier = "compose.send.toolbar"
+
     /// Extra space between lines in the editor, the same rhythm as an opened message.
     public static let bodyLineSpacing: Double = 6
 

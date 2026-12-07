@@ -55,12 +55,7 @@ struct ComposeView: View {
         let banner = AssistantRecipientNotice.banner(added, writer: model.draft?.origin.writer ?? "An assistant")
         Form {
             if !added.isEmpty {
-                Section {
-                    Label(banner, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.warning)
-                        .accessibilityIdentifier("compose.assistant-recipients")
-                }
+                Section { assistantBanner(banner) }
             }
             if let draft = model.draft {
                 Section {
@@ -102,6 +97,23 @@ struct ComposeView: View {
                 sendFields(model)
             }
         }
+    }
+
+    /// One VoiceOver element. The icon is not a second stop, and it does not share the sentence's identifier.
+    private func assistantBanner(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warning)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Theme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(ComposeChrome.assistantBannerTextIdentifier)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+        .accessibilityIdentifier(ComposeChrome.assistantBannerIdentifier)
     }
 
     private func formChrome<V: View>(_ content: V, _ model: ComposeModel) -> some View {
@@ -321,15 +333,22 @@ struct ComposeView: View {
             Button {
                 beginSend(model)
             } label: {
-                Label(title, systemImage: "paperplane.fill")
-                    .frame(maxWidth: .infinity)
-                    .fontWeight(.semibold)
+                HStack(spacing: 8) {
+                    Image(systemName: "paperplane.fill")
+                        .accessibilityHidden(true)
+                    Text(title)
+                }
+                .frame(maxWidth: .infinity)
+                .fontWeight(.semibold)
             }
-            .accessibilityIdentifier("compose.send")
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(!canSend(model) || app.rules?.rules.sendKillSwitch == true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
             .accessibilityHint("Asks you to confirm before sending")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(ComposeChrome.approveAndSendIdentifier)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         } footer: {
@@ -383,11 +402,14 @@ struct ComposeView: View {
                     beginSend(model)
                 } label: {
                     Image(systemName: "paperplane.fill")
+                        .accessibilityHidden(true)
                 }
-                .accessibilityIdentifier("compose.send")
                 .disabled(!canSend(model))
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Approve and send")
                 .accessibilityHint("Asks you to confirm before sending")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(ComposeChrome.approveAndSendToolbarIdentifier)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
