@@ -90,4 +90,23 @@ final class HTMLBodyTests: XCTestCase {
         XCTAssertTrue(HTMLDocument.contentRuleList.contains("\"type\":\"block\"") || HTMLDocument.contentRuleList.contains("\"type\": \"block\""))
         XCTAssertTrue(HTMLDocument.contentRuleList.contains("image"))
     }
+
+    func testNextdoorHTMLWrapsAndShortensLongTrackingURLs() {
+        let document = HTMLDocument.document(wrapping: NextdoorNotice.html)
+        XCTAssertTrue(document.contains("au-to_token"))
+        XCTAssertTrue(document.contains("%3D"))
+        XCTAssertTrue(document.contains("id=\"lojo-layout\""))
+        XCTAssertTrue(document.contains("overflow-x: hidden !important"))
+        XCTAssertTrue(document.contains("word-break: break-all !important"))
+        XCTAssertTrue(document.contains("overflow-wrap: anywhere !important"))
+        XCTAssertGreaterThan(document.range(of: "lojo-layout")?.lowerBound ?? document.startIndex, document.range(of: "See the post")?.lowerBound ?? document.endIndex)
+
+        let visible = document.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        XCTAssertTrue(visible.contains("See the post"), visible)
+        XCTAssertTrue(visible.contains("nextdoor.com…"), visible)
+        XCTAssertTrue(visible.contains(NextdoorNotice.endMarker), visible)
+        XCTAssertFalse(visible.contains("%3D"), visible)
+        XCTAssertFalse(visible.contains("au-to_token"), visible)
+        XCTAssertFalse(visible.contains("white-space:nowrap"), visible)
+    }
 }

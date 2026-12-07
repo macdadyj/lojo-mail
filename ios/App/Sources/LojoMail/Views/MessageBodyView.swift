@@ -19,7 +19,11 @@ struct SelectableMessageBody: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
+        view.textContainer.lineBreakMode = .byCharWrapping
+        view.textContainer.widthTracksTextView = true
+        view.textContainer.maximumNumberOfLines = 0
         view.dataDetectorTypes = []
+        view.clipsToBounds = true
         view.font = UIFont.preferredFont(forTextStyle: .body)
         view.textColor = Theme.bodyTextUIColor
         view.tintColor = Theme.accentUIColor
@@ -48,13 +52,33 @@ struct SelectableMessageBody: UIViewRepresentable {
             context.coordinator.appliedStyle = style
             view.invalidateIntrinsicContentSize()
         }
+        // A text view that is one accessibility element hides its links. Leaving it a container
+        // when it has links lets a tap reach the same action VoiceOver and UI tests use.
+        view.isAccessibilityElement = !Self.containsLink(next)
+    }
+
+    private static func containsLink(_ text: NSAttributedString) -> Bool {
+        guard text.length > 0 else { return false }
+        var found = false
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            guard value != nil else { return }
+            found = true
+            stop.pointee = true
+        }
+        return found
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: SelfSizingTextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? uiView.bounds.width
-        guard width > 1 else { return nil }
+        guard let width = Self.proposedWidth(proposal, fallback: uiView.bounds.width) else { return nil }
+        uiView.textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
         let height = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
         return CGSize(width: width, height: max(ceil(height), 1))
+    }
+
+    private static func proposedWidth(_ proposal: ProposedViewSize, fallback: CGFloat) -> CGFloat? {
+        if let width = proposal.width, width.isFinite, width > 1 { return width }
+        if fallback.isFinite, fallback > 1 { return fallback }
+        return nil
     }
 
     func makeCoordinator() -> Coordinator {
@@ -98,6 +122,9 @@ enum MessageBodyText {
         guard mutable.length > 0 else { return mutable }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = CGFloat(MailReading.bodyLineSpacing)
+        // A tracking URL has no spaces. Word wrapping leaves it as one line, the text view
+        // reports that width, and the thread scroll view stops scrolling vertically.
+        style.lineBreakMode = .byCharWrapping
         let full = NSRange(location: 0, length: mutable.length)
         mutable.addAttribute(.paragraphStyle, value: style, range: full)
         mutable.enumerateAttribute(.link, in: full) { value, range, _ in
@@ -119,8 +146,12 @@ final class SelfSizingTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if abs(bounds.width - laidOutWidth) > 0.5 {
-            laidOutWidth = bounds.width
+        let width = bounds.width
+        guard width > 1, abs(width - laidOutWidth) > 0.5 else { return }
+        laidOutWidth = width
+        textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        let next = sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
+        if abs(next - bounds.height) > 0.5 {
             invalidateIntrinsicContentSize()
         }
     }

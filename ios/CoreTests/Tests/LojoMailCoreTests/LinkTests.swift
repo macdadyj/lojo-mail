@@ -196,6 +196,105 @@ final class LinkTests: XCTestCase {
         XCTAssertNil(MessageLinks.activation(for: markerToLocalhost, linksOpenDirectly: false))
     }
 
+    /// The Dec 2026 Nextdoor report: 500+ character tracking URLs with `%3D`, `&`, and `=`.
+    /// Showing one raw widens the message until it cannot scroll, and the confirmation sheet
+    /// then hits SwiftUI's layout recursion limit. The checked href stays the full URL.
+    func testNextdoorTrackingURLsStayShortAndDoNotCrash() throws {
+        XCTAssertGreaterThan(NextdoorNotice.feedURL.count, 500)
+        XCTAssertGreaterThan(NextdoorNotice.profileURL.count, 500)
+        for raw in [NextdoorNotice.feedURL, NextdoorNotice.profileURL] {
+            XCTAssertTrue(raw.contains("%3D"), raw)
+            XCTAssertTrue(raw.contains("&"), raw)
+            XCTAssertTrue(raw.contains("="), raw)
+            XCTAssertTrue(raw.contains("nextdoor.com"), raw)
+        }
+
+        let verified = message(from: NextdoorNotice.senderEmail, labels: [NextdoorNotice.junkLabel])
+        XCTAssertTrue(MessageLinks.senderVerified(verified))
+        XCTAssertFalse(MessageLinks.linksOpenDirectly(verified, trusted: MessageLinks.defaultTrustedDomains))
+        let trusted = MessageLinks.linksOpenDirectly(verified, trusted: ["nextdoor.com"])
+        XCTAssertTrue(trusted)
+        let unverified = message(from: NextdoorNotice.senderEmail, dmarc: "fail", labels: [NextdoorNotice.junkLabel])
+        XCTAssertFalse(MessageLinks.senderVerified(unverified))
+        XCTAssertFalse(MessageLinks.linksOpenDirectly(unverified, trusted: ["nextdoor.com"]))
+
+        let plain = MessageLinks.messageParts(text: NextdoorNotice.plainText, html: nil)
+        let plainLinks = links(plain)
+        XCTAssertEqual(plainLinks.count, 2)
+        for link in plainLinks {
+            XCTAssertEqual(link.text, "nextdoor.com…")
+            XCTAssertFalse(link.button)
+            XCTAssertEqual(link.domain, "nextdoor.com")
+            XCTAssertGreaterThan(link.href.count, 500)
+            XCTAssertTrue(link.href.contains("nextdoor.com"))
+            XCTAssertFalse(link.text.contains("%3D"))
+        }
+        let plainVisible = visible(plain)
+        XCTAssertFalse(plainVisible.contains("%3D"), plainVisible)
+        XCTAssertFalse(plainVisible.contains("au-to_token"), plainVisible)
+        XCTAssertTrue(plainVisible.contains(NextdoorNotice.endMarker))
+        XCTAssertTrue(plainVisible.contains("("))
+
+        let htmlLinks = links(MessageLinks.messageParts(text: nil, html: NextdoorNotice.html))
+        XCTAssertTrue(htmlLinks.contains { $0.text == "See the post" && $0.button && $0.href.contains("news_feed") })
+        XCTAssertTrue(htmlLinks.contains { $0.text == "nextdoor.com…" && !$0.button && $0.href.contains("news_feed") })
+        XCTAssertTrue(htmlLinks.contains { $0.text == "nextdoor.com…" && $0.href.contains("/profile/") })
+        for link in htmlLinks where link.href.contains("nextdoor.com") {
+            XCTAssertGreaterThan(link.href.count, 500)
+            XCTAssertFalse(link.text.contains("%3D"))
+        }
+
+        let multipart = links(MessageLinks.messageParts(text: NextdoorNotice.plainText, html: NextdoorNotice.html))
+        XCTAssertTrue(multipart.contains { $0.text == "See the post" })
+        XCTAssertEqual(HTMLBody.renderSource(text: NextdoorNotice.plainText, html: NextdoorNotice.html), NextdoorNotice.html)
+        XCTAssertEqual(HTMLBody.plainText(text: NextdoorNotice.plainText, html: NextdoorNotice.html), NextdoorNotice.plainText)
+        XCTAssertNil(HTMLBody.renderSource(contentType: "text/plain", text: NextdoorNotice.plainText, html: nil))
+
+        let feed = try XCTUnwrap(URL(string: NextdoorNotice.feedURL))
+        let profile = try XCTUnwrap(URL(string: NextdoorNotice.profileURL))
+        try assertActivation(feed.absoluteString, direct: trusted, opensDirectly: true, href: feed.absoluteString)
+        try assertActivation(feed.absoluteString, direct: false, opensDirectly: false, href: feed.absoluteString)
+        try assertActivation(profile.absoluteString, direct: false, opensDirectly: false, href: profile.absoluteString)
+
+        let marker = try XCTUnwrap(MessageLinks.confirmMarker(wrapping: feed))
+        let marked = MessageLinks.activation(for: marker, linksOpenDirectly: true)
+        guard case .confirm(let destination) = marked else {
+            return XCTFail("a plain-text marker asks even when the sender is verified and trusted")
+        }
+        XCTAssertEqual(destination.host, "nextdoor.com")
+        XCTAssertGreaterThan(destination.absoluteString.count, 500)
+        let detail = MessageLinks.confirmationDetail(for: destination)
+        XCTAssertTrue(detail.hasPrefix("nextdoor.com…"), detail)
+        XCTAssertFalse(detail.contains("%3D"), detail)
+        XCTAssertFalse(detail.contains("au-to_token"), detail)
+        XCTAssertLessThan(detail.count, 400)
+        let short = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertTrue(MessageLinks.confirmationDetail(for: short).contains(short.absoluteString))
+
+        for raw in [
+            "https://nextdoor.com/news_feed/?token=abc%",
+            "https://nextdoor.com/news_feed/?token=abc%3",
+            "https://nextdoor.com/news_feed/?token=abc%ZZ",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.com%&sa=D",
+            "https://nam12.safelinks.protection.outlook.com/?url=%&data=abc",
+        ] {
+            _ = MessageLinks.prepareLink(raw)
+            if let url = URL(string: raw) {
+                _ = MessageLinks.activation(for: url, linksOpenDirectly: false)
+                _ = MessageLinks.activation(for: url, linksOpenDirectly: true)
+                _ = MessageLinks.confirmMarker(wrapping: url)
+            }
+        }
+        let huge = "https://nextdoor.com/news_feed/?ct=" + String(repeating: "a", count: MessageLinks.maxURLCharacters)
+        XCTAssertNil(MessageLinks.prepareLink(huge))
+        if let url = URL(string: huge) {
+            XCTAssertNil(MessageLinks.activation(for: url, linksOpenDirectly: false))
+            XCTAssertNil(MessageLinks.confirmMarker(wrapping: url))
+        }
+        try assertRefused("https://user:pass@nextdoor.com/\(String(repeating: "a", count: 80))", direct: false)
+        try assertRefused("http://127.0.0.1/" + String(repeating: "a", count: 80), direct: trusted)
+    }
+
     private func assertActivation(
         _ raw: String,
         direct: Bool,

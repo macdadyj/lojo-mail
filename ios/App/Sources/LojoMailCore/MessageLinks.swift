@@ -20,6 +20,10 @@ public enum MessageLinks {
     public static let defaultTrustedDomains = ["apple.com", "email.apple.com", "testflight.apple.com", "github.com"]
 
     private static let maxHTMLChars = 200_000
+    /// Longer than any real tracking link we still want to open. Past this, parsing and layout are dropped.
+    public static let maxURLCharacters = 32_768
+    /// A visible URL at least this long is drawn as its host plus an ellipsis. The href is unchanged.
+    public static let longURLDisplayLimit = 80
     private static let trackerParams = ["url", "q", "u", "link", "destination", "redirect", "dest", "target"]
     private static let skipTags: Set<String> = ["script", "style", "noscript", "head", "svg", "iframe", "object", "template", "title"]
     private static let blockTags: Set<String> = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "section", "article"]
@@ -97,19 +101,21 @@ public enum MessageLinks {
     public static let confirmMarkerScheme = "lojo-confirm"
 
     /// The private-scheme URL plain text uses so a tap can be told from a link that opens directly.
+    /// Built without `URLComponents.queryItems`: writing a several-hundred-character tracking URL
+    /// (with `%3D`, `&`, and `=`) into that property trips a Foundation fatal error, and reading it
+    /// back on tap does the same.
     public static func confirmMarker(wrapping url: URL) -> URL? {
-        guard openableURL(url) != nil else { return nil }
-        var components = URLComponents()
-        components.scheme = confirmMarkerScheme
-        components.host = "open"
-        components.queryItems = [URLQueryItem(name: "u", value: url.absoluteString)]
-        return components.url
+        guard let target = openableURL(url), target.absoluteString.count <= maxURLCharacters else { return nil }
+        guard let encoded = percentEncodeMarkerValue(target.absoluteString) else { return nil }
+        return URL(string: "\(confirmMarkerScheme)://open?u=\(encoded)")
     }
 
     /// The destination carried in a confirm-marker, after the same public-host and tracking checks as any other link.
     public static func confirmedTarget(of marker: URL) -> URL? {
-        guard marker.scheme?.lowercased() == confirmMarkerScheme,
-              let value = URLComponents(url: marker, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "u" })?.value,
+        guard marker.scheme?.lowercased() == confirmMarkerScheme else { return nil }
+        guard marker.absoluteString.count <= maxURLCharacters * 3 + 64 else { return nil }
+        guard let components = URLComponents(url: marker, resolvingAgainstBaseURL: false),
+              let value = queryValue(named: "u", in: components),
               let url = URL(string: value) else { return nil }
         return openableURL(url)
     }
@@ -133,9 +139,28 @@ public enum MessageLinks {
             guard let target = confirmedTarget(of: url) else { return nil }
             return .confirm(target)
         }
+        guard url.absoluteString.count <= maxURLCharacters else { return nil }
         guard let destination = openableURL(url) else { return nil }
         if linksOpenDirectly { return .open(destination) }
         return .confirm(destination)
+    }
+
+    /// Host plus an ellipsis. The message view and the confirmation sheet use this for a long URL
+    /// so the raw tracking string cannot widen the scroll view or recurse inside the sheet.
+    public static func shortenedDisplay(domain: String) -> String {
+        let host = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (host.isEmpty ? "link" : host) + "…"
+    }
+
+    public static func prefersShortDisplay(_ text: String) -> Bool {
+        text.count >= longURLDisplayLimit && isURLText(text)
+    }
+
+    /// Copy for the confirmation sheet. A long URL is the host plus an ellipsis; Open still uses the full URL.
+    public static func confirmationDetail(for url: URL) -> String {
+        let absolute = url.absoluteString
+        let shown = absolute.count >= longURLDisplayLimit ? shortenedDisplay(domain: url.host ?? "") : absolute
+        return "\(shown)\n\nThis sender isn't on your trusted list, or its sender checks didn't pass. Nothing is loaded until you open it."
     }
 
     private static func mailtoDestination(_ url: URL) -> URL? {
@@ -167,7 +192,8 @@ public enum MessageLinks {
     private static func publicHTTPURL(_ raw: String) -> URL? {
         let cleaned = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value > 0x1f && $0.value != 0x7f }))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, let components = URLComponents(string: cleaned), let scheme = components.scheme?.lowercased(),
+        guard !cleaned.isEmpty, cleaned.count <= maxURLCharacters else { return nil }
+        guard let components = URLComponents(string: cleaned), let scheme = components.scheme?.lowercased(),
               scheme == "https" || scheme == "http", components.user == nil, components.password == nil,
               let host = components.host, isPublicHost(host), let url = components.url else { return nil }
         return url
@@ -210,7 +236,7 @@ public enum MessageLinks {
             let first = (components.percentEncodedQuery ?? "").split(separator: "&", omittingEmptySubsequences: false).first.map(String.init) ?? ""
             if let decoded = decodeURLValue(first) { return decoded }
         }
-        let items = components.queryItems ?? []
+        let items = queryItems(in: components)
         for name in trackerParams {
             if let value = items.first(where: { $0.name == name })?.value, !value.isEmpty, let decoded = decodeURLValue(value) { return decoded }
         }
@@ -222,6 +248,47 @@ public enum MessageLinks {
             }
         }
         return nil
+    }
+
+    /// A query item read from `percentEncodedQuery`. `URLComponents.queryItems` is not used:
+    /// Foundation force-fails when a value is a broken percent escape (`%`, `%3`, `%ZZ`) or a
+    /// tracking query hundreds of characters long.
+    private struct SafeQueryItem {
+        var name: String
+        var value: String
+    }
+
+    private static func queryItems(in components: URLComponents) -> [SafeQueryItem] {
+        guard let encoded = components.percentEncodedQuery else { return [] }
+        return queryItems(parsing: encoded)
+    }
+
+    private static func queryValue(named name: String, in components: URLComponents) -> String? {
+        queryItems(in: components).first { $0.name == name }?.value
+    }
+
+    private static func queryItems(parsing encoded: String) -> [SafeQueryItem] {
+        guard encoded.count <= maxURLCharacters * 3 else { return [] }
+        var items: [SafeQueryItem] = []
+        for pair in encoded.split(separator: "&", omittingEmptySubsequences: false) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let rawName = String(parts.first ?? "")
+            let rawValue = parts.count > 1 ? String(parts[1]) : ""
+            items.append(SafeQueryItem(name: safeQueryDecode(rawName), value: safeQueryDecode(rawValue)))
+        }
+        return items
+    }
+
+    /// `removingPercentEncoding` returns nil for a broken escape. Keep the literal text instead of trapping.
+    private static func safeQueryDecode(_ value: String) -> String {
+        let spaced = value.replacingOccurrences(of: "+", with: " ")
+        return spaced.removingPercentEncoding ?? spaced
+    }
+
+    private static func percentEncodeMarkerValue(_ value: String) -> String? {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed)
     }
 
     private static func isHTTPPrefix(_ value: String) -> Bool {
@@ -390,8 +457,17 @@ public enum MessageLinks {
             if !label.isEmpty { parts.append(.text(label)) }
             return
         }
-        let text = label.isEmpty ? prepared.domain : label
-        parts.append(.link(MessageLink(text: text, href: prepared.href, domain: prepared.domain, button: text.count <= 40 && !isURLText(text))))
+        let text = visibleLinkText(label: label, href: prepared.href, domain: prepared.domain)
+        let buttonSource = label.isEmpty ? prepared.href : label
+        let button = text.count <= 40 && !isURLText(buttonSource) && !isURLText(text)
+        parts.append(.link(MessageLink(text: text, href: prepared.href, domain: prepared.domain, button: button)))
+    }
+
+    /// A long raw URL is shown as its host plus an ellipsis. Short labels, including invitation buttons, stay as written.
+    private static func visibleLinkText(label: String, href: String, domain: String) -> String {
+        if label.isEmpty { return domain }
+        if prefersShortDisplay(label) { return shortenedDisplay(domain: domain) }
+        return label
     }
 
     private static func isURLText(_ value: String) -> Bool {
@@ -412,7 +488,8 @@ public enum MessageLinks {
                 raw.removeLast()
             }
             if let prepared = prepareLink(raw) {
-                parts.append(.link(MessageLink(text: raw, href: prepared.href, domain: prepared.domain, button: false)))
+                let text = visibleLinkText(label: raw, href: prepared.href, domain: prepared.domain)
+                parts.append(.link(MessageLink(text: text, href: prepared.href, domain: prepared.domain, button: false)))
             } else {
                 parts.append(.text(raw))
             }

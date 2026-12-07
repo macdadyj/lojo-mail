@@ -16,6 +16,14 @@ public enum UITestFixtures {
     public static let sentDraftId = "drf_uitest_sent"
     public static let htmlThreadId = "thr_uitest_html"
     public static let htmlMessageId = "msg_uitest_html"
+    public static let nextdoorPlainVerifiedId = "msg_uitest_nextdoor_plain_verified"
+    public static let nextdoorPlainUnverifiedId = "msg_uitest_nextdoor_plain_unverified"
+    public static let nextdoorHTMLVerifiedId = "msg_uitest_nextdoor_html_verified"
+    public static let nextdoorHTMLUnverifiedId = "msg_uitest_nextdoor_html_unverified"
+    public static let nextdoorPlainVerifiedThread = "thr_uitest_nextdoor_plain_verified"
+    public static let nextdoorPlainUnverifiedThread = "thr_uitest_nextdoor_plain_unverified"
+    public static let nextdoorHTMLVerifiedThread = "thr_uitest_nextdoor_html_verified"
+    public static let nextdoorHTMLUnverifiedThread = "thr_uitest_nextdoor_html_unverified"
 
     public static func session() -> Session {
         Session(sessionToken: "hs_uitest.fixture", expiresAt: "2099-01-01T00:00:00.000Z")
@@ -35,7 +43,68 @@ public enum UITestFixtures {
         ]
         """)
         messages.append(htmlMessage())
+        messages.append(contentsOf: nextdoorMessages())
         return messages
+    }
+
+    /// The Dec 2026 Nextdoor report: text/plain, HTML, and multipart, for a verified and an unverified sender.
+    private static func nextdoorMessages() -> [Message] {
+        [
+            nextdoorMessage(
+                id: nextdoorPlainVerifiedId,
+                threadId: nextdoorPlainVerifiedThread,
+                date: "2026-10-02T12:00:00.000Z",
+                verified: true,
+                text: NextdoorNotice.plainText,
+                html: nil
+            ),
+            nextdoorMessage(
+                id: nextdoorPlainUnverifiedId,
+                threadId: nextdoorPlainUnverifiedThread,
+                date: "2026-10-01T12:00:00.000Z",
+                verified: false,
+                text: NextdoorNotice.plainText,
+                html: nil
+            ),
+            nextdoorMessage(
+                id: nextdoorHTMLVerifiedId,
+                threadId: nextdoorHTMLVerifiedThread,
+                date: "2026-09-30T12:00:00.000Z",
+                verified: true,
+                text: NextdoorNotice.plainText,
+                html: NextdoorNotice.html
+            ),
+            nextdoorMessage(
+                id: nextdoorHTMLUnverifiedId,
+                threadId: nextdoorHTMLUnverifiedThread,
+                date: "2026-09-29T12:00:00.000Z",
+                verified: false,
+                text: nil,
+                html: NextdoorNotice.html
+            ),
+        ]
+    }
+
+    private static func nextdoorMessage(id: String, threadId: String, date: String, verified: Bool, text: String?, html: String?) -> Message {
+        Message(
+            id: id,
+            threadId: threadId,
+            folder: "inbox",
+            origin: "inbound",
+            from: Address(name: NextdoorNotice.senderName, email: NextdoorNotice.senderEmail),
+            to: [Address(email: mailbox)],
+            subject: NextdoorNotice.subject,
+            date: date,
+            snippet: "Jane Doe posted near you on Nextdoor.",
+            unread: false,
+            labels: [NextdoorNotice.junkLabel],
+            bulk: true,
+            verdicts: Verdicts(spam: "PASS", virus: "PASS", spf: "pass", dkim: "pass", dmarc: verified ? "pass" : "fail"),
+            locked: false,
+            text: text,
+            html: html,
+            attachments: []
+        )
     }
 
     /// Promotional HTML in the text and html parts, the shape of the Dec 2026 report.
@@ -140,6 +209,9 @@ public enum UITestFixtures {
     }()
 
     public static func body(for message: Message) -> SealedBody {
+        if message.threadId.hasPrefix("thr_uitest_nextdoor") {
+            return SealedBody(text: message.text ?? "", html: message.html)
+        }
         if message.id == htmlMessageId {
             return SealedBody(
                 text: HTMLBody.gearPromoFixture,

@@ -268,7 +268,13 @@ func messageAttributedString(_ parts: [MessagePart], direct: Bool) -> Attributed
         case .link(let link):
             var run = AttributedString(link.text)
             if let url = URL(string: link.href) {
-                run.link = direct ? url : (GuardedLink(url: url)?.marker ?? nil)
+                if direct {
+                    run.link = url
+                } else if let marker = MessageLinks.confirmMarker(wrapping: url) {
+                    run.link = marker
+                } else {
+                    run.link = url
+                }
             }
             if link.button { run.inlinePresentationIntent = .stronglyEmphasized }
             result += run

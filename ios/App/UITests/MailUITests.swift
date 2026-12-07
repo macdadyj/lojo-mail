@@ -280,6 +280,49 @@ final class MailUITests: XCTestCase {
         }
     }
 
+    /// The Dec 2026 Nextdoor report: long tracking URLs must not widen the message, block scrolling,
+    /// or crash when each link is tapped. Verified and unverified senders both stay in the app.
+    func testNextdoorTrackingLinksScrollAndDoNotCrash() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        let cases: [(thread: String, id: String, verified: Bool, html: Bool)] = [
+            ("thr_uitest_nextdoor_html_verified", "msg_uitest_nextdoor_html_verified", true, true),
+            ("thr_uitest_nextdoor_html_unverified", "msg_uitest_nextdoor_html_unverified", false, true),
+            ("thr_uitest_nextdoor_plain_verified", "msg_uitest_nextdoor_plain_verified", true, false),
+            ("thr_uitest_nextdoor_plain_unverified", "msg_uitest_nextdoor_plain_unverified", false, false),
+        ]
+        for item in cases {
+            let row = matching(app, "mail.row.\(item.thread)")
+            XCTAssertTrue(reveal(row, in: app, swipes: 8), "\(item.thread) is missing from the inbox")
+            if !row.isHittable { app.swipeUp() }
+            row.tap()
+            let bodyId = "mail.message.body.\(item.id)"
+            let body = app.descendants(matching: .any)[bodyId]
+            XCTAssertTrue(body.waitForExistence(timeout: 8), "\(item.id) body is missing")
+            let shown = waitForNextdoorBody(body, in: app, name: item.id)
+            XCTAssertFalse(shown.contains("au-to_token"), shown)
+            XCTAssertFalse(shown.contains("%3D"), shown)
+            XCTAssertTrue(shown.contains("nextdoor.com") || shown.contains("See the post"), shown)
+            if item.html {
+                XCTAssertFalse(app.textViews[bodyId].exists, "\(item.id) HTML was shown as a text view")
+            }
+            XCTAssertTrue(app.staticTexts[item.verified ? "Verified sender" : "Sender not verified"].waitForExistence(timeout: 4))
+            XCTAssertTrue(app.staticTexts["junk"].exists)
+            scrollMessageToBottom(body, in: app, name: item.id)
+            scrollMessageToTop(body, in: app)
+            if item.html && item.verified { shot(app, "nextdoor-message") }
+            tapNextdoorLinks(app, name: item.id)
+            XCTAssertEqual(app.state, .runningForeground)
+            let back = app.navigationBars.buttons["Inbox"]
+            if back.waitForExistence(timeout: 2) {
+                back.tap()
+            } else {
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+            }
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 6))
+        }
+    }
+
     func testToolbarFilterWithSI() {
         let app = launch()
         XCTAssertTrue(app.buttons["si.filter"].waitForExistence(timeout: 8))
@@ -609,6 +652,85 @@ final class MailUITests: XCTestCase {
         if app.buttons["Copy"].exists {
             app.swipeDown()
         }
+    }
+
+    private func waitForNextdoorBody(_ body: XCUIElement, in app: XCUIApplication, name: String) -> String {
+        let start = Date()
+        var shown = ""
+        while Date().timeIntervalSince(start) < 12 {
+            shown = body.label + " " + ((body.value as? String) ?? "")
+            let endOnScreen = app.staticTexts["End of Nextdoor notice"].exists
+            if (shown.contains("End of Nextdoor notice") || endOnScreen), body.frame.height > 400 { return shown }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTFail("\(name) did not grow into a tall message. height=\(body.frame.height) label=\(shown)")
+        return shown
+    }
+
+    private func scrollMessageToTop(_ body: XCUIElement, in app: XCUIApplication) {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<16 {
+            if body.frame.minY >= window.minY, body.frame.minY < window.midY { return }
+            app.swipeDown()
+        }
+    }
+
+    /// Swipes until the message's bottom edge is on screen. A wide tracking URL used to make this impossible.
+    private func scrollMessageToBottom(_ body: XCUIElement, in app: XCUIApplication, name: String) {
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(body.frame.width, 1, "\(name) has no width")
+        XCTAssertLessThanOrEqual(body.frame.width, window.width + 2, "\(name) overflows horizontally: \(body.frame) window \(window)")
+        XCTAssertGreaterThanOrEqual(body.frame.minX, window.minX - 2, "\(name) starts off the left edge")
+        var lastMinY = body.frame.minY
+        for _ in 0..<16 {
+            if body.frame.maxY > window.minY + 80, body.frame.maxY <= window.maxY + 8 { return }
+            app.swipeUp()
+            let moved = body.frame.minY < lastMinY - 8
+            lastMinY = body.frame.minY
+            if !moved, body.frame.maxY > window.maxY + 8 {
+                XCTFail("\(name) did not scroll. body=\(body.frame) window=\(window)")
+                return
+            }
+        }
+        XCTAssertLessThanOrEqual(body.frame.maxY, window.maxY + 24, "\(name) bottom stayed off screen. body=\(body.frame)")
+    }
+
+    private func tapNextdoorLinks(_ app: XCUIApplication, name: String) {
+        let predicate = NSPredicate(format: "label == 'See the post' OR label CONTAINS 'nextdoor.com'")
+        var seen: [CGRect] = []
+        var tapped = 0
+        for _ in 0..<6 {
+            let query = app.links.matching(predicate)
+            var next: XCUIElement?
+            var frame = CGRect.zero
+            let limit = min(query.count, 8)
+            for index in 0..<limit {
+                let link = query.element(boundBy: index)
+                guard link.exists else { continue }
+                if !link.isHittable { _ = reveal(link, in: app, swipes: 4) }
+                guard link.isHittable else { continue }
+                let candidate = link.frame
+                if seen.contains(where: { abs($0.midY - candidate.midY) < 8 && abs($0.midX - candidate.midX) < 8 }) { continue }
+                next = link
+                frame = candidate
+                break
+            }
+            guard let next else { break }
+            seen.append(frame)
+            let label = next.label
+            next.tap()
+            let open = app.buttons["Open in Safari"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5), "\(name) link \(label) did not ask before opening")
+            let sheet = app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "\n")
+            XCTAssertFalse(sheet.contains("au-to_token"), "\(name) sheet showed the raw token\n\(sheet)")
+            XCTAssertFalse(sheet.contains("%3D"), "\(name) sheet showed the raw token\n\(sheet)")
+            XCTAssertTrue(sheet.contains("nextdoor.com"), "\(name) sheet did not name the host\n\(sheet)")
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(open.waitForNonExistence(timeout: 4))
+            XCTAssertEqual(app.state, .runningForeground)
+            tapped += 1
+        }
+        XCTAssertGreaterThanOrEqual(tapped, 2, "\(name) tapped \(tapped) links")
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {

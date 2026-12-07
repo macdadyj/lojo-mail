@@ -32,8 +32,9 @@ struct HTMLMessageView: View {
             onLink: onLink,
             onFailure: onFailure
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: max(height, 1))
+        .clipped()
     }
 }
 
@@ -63,14 +64,36 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.isScrollEnabled = false
         view.scrollView.bounces = false
+        view.scrollView.alwaysBounceHorizontal = false
+        view.scrollView.alwaysBounceVertical = false
+        view.scrollView.showsHorizontalScrollIndicator = false
+        view.scrollView.showsVerticalScrollIndicator = false
+        view.scrollView.isDirectionalLockEnabled = true
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.backgroundColor = .clear
+        view.clipsToBounds = true
         view.allowsLinkPreview = false
         // A label on the web view is what UI tests and VoiceOver read. Leaving it as a
         // container (not a single accessibility element) keeps the WebKit element type.
         view.isAccessibilityElement = false
         view.accessibilityLabel = "Loading message"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+        guard let width = Self.proposedWidth(proposal, fallback: uiView.bounds.width) else { return nil }
+        let height = max(context.coordinator.height.wrappedValue, 1)
+        return CGSize(width: width, height: height)
+    }
+
+    /// The thread scroll view sometimes proposes an infinite width. A tracking URL's
+    /// document then reports that width and the message can no longer scroll vertically.
+    private static func proposedWidth(_ proposal: ProposedViewSize, fallback: CGFloat) -> CGFloat? {
+        if let width = proposal.width, width.isFinite, width > 1 { return width }
+        if fallback.isFinite, fallback > 1 { return fallback }
+        return nil
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {

@@ -100,7 +100,7 @@ struct ThreadView: View {
     }
 
     private var content: some View {
-        ScrollView {
+        ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(messages.first?.subject.nonEmptyTrimmed ?? "(no subject)")
                     .font(.title2.weight(.semibold))
@@ -135,6 +135,7 @@ struct ThreadView: View {
                 }
             }
             .padding()
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
@@ -549,7 +550,7 @@ struct MessageCard<MessageMenu: View>: View {
             Button("Open in Safari") { UIApplication.shared.open(link.url) }
             Button("Cancel", role: .cancel) {}
         } message: { link in
-            Text("\(link.url.absoluteString)\n\nThis sender isn't on your trusted list, or its sender checks didn't pass. Nothing is loaded until you open it.")
+            Text(MessageLinks.confirmationDetail(for: link.url))
         }
     }
 
@@ -606,10 +607,8 @@ struct MessageCard<MessageMenu: View>: View {
                 HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openMessageLink) {
                     htmlFailed = true
                 }
-            } else if let parts, !parts.isEmpty, html == nil {
-                selectable(messageAttributedString(parts, direct: linksOpenDirectly))
-            } else if let text, !text.isEmpty {
-                selectable(linkified(text))
+            } else if let rendered = fallbackParts, !rendered.isEmpty {
+                selectable(messageAttributedString(rendered, direct: linksOpenDirectly))
             } else {
                 readable(Text("(no text)").foregroundStyle(Theme.secondaryText))
             }
@@ -628,20 +627,30 @@ struct MessageCard<MessageMenu: View>: View {
         }
     }
 
+    /// Parts for the plain-text reader. HTML that failed to draw uses the text/plain part, not a data
+    /// detector over the raw tracking URLs.
+    private var fallbackParts: [MessagePart]? {
+        if html == nil, let parts, !parts.isEmpty { return parts }
+        let fromText = MessageLinks.messageParts(text: text, html: nil)
+        if !fromText.isEmpty { return fromText }
+        return parts
+    }
+
     private func readable(_ text: Text) -> some View {
         text
             .font(.body)
             .foregroundStyle(Theme.bodyText)
             .lineSpacing(MailReading.bodyLineSpacing)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     private func selectable(_ text: AttributedString) -> some View {
         SelectableMessageBody(attributed: text, accessibilityIdentifier: bodyIdentifier, onSelection: { next in
             if selectedText.wrappedValue != next { selectedText.wrappedValue = next }
         }, onLink: openMessageLink)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
     }
 
     /// Plain text hands over a confirm-marker. HTML mail hands over the raw href. Both go through
