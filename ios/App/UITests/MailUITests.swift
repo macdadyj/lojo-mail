@@ -310,13 +310,15 @@ final class MailUITests: XCTestCase {
         if !link.isHittable { _ = reveal(link, in: app, swipes: 4) }
         XCTAssertTrue(link.waitForExistence(timeout: 4))
         link.tap()
-        let open = app.buttons["Open in Safari"]
+        let open = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Open in Safari' OR identifier == 'mail.link.open'")).firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 5), "link row did not ask before opening")
         let token = NSPredicate(format: "label CONTAINS 'au-to_token' OR label CONTAINS '%%3D'")
         XCTAssertEqual(app.staticTexts.matching(token).count, 0, "sheet showed the raw tracking URL")
         let host = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nextdoor.com'"))
         XCTAssertGreaterThan(host.count, 0, "sheet did not name the host")
-        app.buttons["Cancel"].firstMatch.tap()
+        let cancel = labeledControl(app, "Cancel", identifier: "mail.link.cancel")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2), "confirmation sheet has no Cancel control")
+        cancel.tap()
         XCTAssertTrue(open.waitForNonExistence(timeout: 4))
         XCTAssertEqual(app.state, .runningForeground)
         shot(app, "nextdoor-message")
@@ -548,6 +550,17 @@ final class MailUITests: XCTestCase {
         let identified = app.buttons["mail.compose"].firstMatch
         if identified.exists { return identified }
         return app.buttons["New message"].firstMatch
+    }
+
+    /// A confirmation-sheet action can be a button or a pop-up button, and its identifier may be empty.
+    private func labeledControl(_ app: XCUIApplication, _ label: String, identifier: String) -> XCUIElement {
+        let query = NSPredicate(format: "label == %@ OR identifier == %@", label, identifier)
+        let matches = app.descendants(matching: .any).matching(query)
+        for index in 0..<matches.count {
+            let element = matches.element(boundBy: index)
+            if element.isHittable { return element }
+        }
+        return matches.firstMatch
     }
 
     /// The first hittable element with this identifier. SwiftUI often exposes the same id twice.

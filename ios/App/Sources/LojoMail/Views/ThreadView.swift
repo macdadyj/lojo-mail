@@ -548,7 +548,9 @@ struct MessageCard<MessageMenu: View>: View {
             presenting: pendingLink
         ) { link in
             Button("Open in Safari") { UIApplication.shared.open(link.url) }
+                .accessibilityIdentifier("mail.link.open")
             Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("mail.link.cancel")
         } message: { link in
             Text(MessageLinks.confirmationDetail(for: link.url))
         }
