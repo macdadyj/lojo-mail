@@ -56,7 +56,7 @@ struct HTMLMessageView: View {
 private struct HTMLLinkButton: View {
     var anchor: HTMLLinkAnchor
     var onLink: (URL, Bool) -> Void
-    @State private var began: Date?
+    @State private var held = false
 
     var body: some View {
         Color.black.opacity(0.01)
@@ -64,19 +64,17 @@ private struct HTMLLinkButton: View {
             .contentShape(Rectangle())
             .accessibilityLabel(anchor.label)
             .accessibilityAddTraits(.isButton)
+            // A tap gesture does not claim a drag, so the message scroll view keeps the pan.
+            .onTapGesture {
+                if held {
+                    held = false
+                    return
+                }
+                onLink(anchor.url, true)
+            }
             .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if began == nil { began = Date() }
-                    }
-                    .onEnded { value in
-                        let travel = hypot(value.translation.width, value.translation.height)
-                        let duration = Date().timeIntervalSince(began ?? .now)
-                        began = nil
-                        if travel < 18, duration < 0.9 {
-                            onLink(anchor.url, true)
-                        }
-                    }
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: 18)
+                    .onEnded { _ in held = true }
             )
             .position(x: anchor.rect.midX, y: anchor.rect.midY)
     }
