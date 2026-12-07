@@ -13,7 +13,7 @@ final class MailUITests: XCTestCase {
         app.launchEnvironment = ["LOJO_DRAFT": "drf_uitest_added"]
         app.launch()
 
-        let banner = app.descendants(matching: .any)["compose.assistant-recipients"]
+        let banner = app.staticTexts["compose.assistant-recipients"]
         XCTAssertTrue(banner.waitForExistence(timeout: 8), "The warning banner did not appear when the draft opened")
         XCTAssertTrue(banner.label.contains("quoted-spy@outside.example"))
         XCTAssertTrue(banner.label.contains("blind-spy@outside.example"))
@@ -24,8 +24,8 @@ final class MailUITests: XCTestCase {
         let send = matching(app, "compose.send")
         XCTAssertTrue(send.waitForExistence(timeout: 4))
         send.tap()
-        let confirm = app.buttons["Send to these addresses"]
-        let cancel = app.buttons["compose.assistant-send.cancel"]
+        let confirm = app.buttons["Send to these addresses"].firstMatch
+        let cancel = app.buttons["compose.assistant-send.cancel"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))
         XCTAssertTrue(cancel.waitForExistence(timeout: 2) || app.buttons["Cancel"].waitForExistence(timeout: 2))
         if cancel.exists {
