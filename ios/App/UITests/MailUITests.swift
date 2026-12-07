@@ -21,29 +21,42 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
         XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
 
-        let send = matching(app, "compose.send")
-        XCTAssertTrue(send.waitForExistence(timeout: 4))
-        send.tap()
+        tapApproveAndSend(app)
         let confirm = app.buttons["Send to these addresses"].firstMatch
-        let cancel = app.buttons["compose.assistant-send.cancel"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
-        XCTAssertTrue(cancel.waitForExistence(timeout: 2) || app.buttons["Cancel"].waitForExistence(timeout: 2))
-        if cancel.exists {
-            cancel.tap()
-        } else {
-            app.buttons["Cancel"].tap()
-        }
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6), "The confirm button did not appear")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2))
+        cancel.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
         XCTAssertTrue(banner.exists)
         XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
         XCTAssertFalse(app.staticTexts["Sent"].exists)
 
-        send.tap()
+        tapApproveAndSend(app)
         XCTAssertTrue(confirm.waitForExistence(timeout: 4))
         confirm.tap()
         XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
         shot(app, "after-assistant-recipient-confirm")
+    }
+
+    /// The paper-plane control shares `compose.send` with a container that does not open the dialog.
+    private func tapApproveAndSend(_ app: XCUIApplication) {
+        let bar = app.navigationBars.buttons["Approve and send"]
+        if bar.waitForExistence(timeout: 4), bar.isHittable {
+            bar.tap()
+            return
+        }
+        let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "Approve and send"))
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 4), "Approve and send is missing")
+        for index in 0..<buttons.count {
+            let button = buttons.element(boundBy: index)
+            if button.isHittable {
+                button.tap()
+                return
+            }
+        }
+        buttons.firstMatch.tap()
     }
 
     func testTabsDoNotIncludeReview() {
