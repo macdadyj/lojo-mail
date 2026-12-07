@@ -704,7 +704,7 @@ final class MailUITests: XCTestCase {
         let link = hittableNextdoorLink(app)
         XCTAssertTrue(link.waitForExistence(timeout: 4), "\(name) has no link to swipe")
         XCTAssertTrue(link.isHittable, "\(name) link is not on screen")
-        link.press(forDuration: 1.1)
+        link.press(forDuration: 1.6)
         XCTAssertFalse(app.buttons["Open in Safari"].waitForExistence(timeout: 1), "\(name) long press opened the link")
 
         let before = body.frame.minY

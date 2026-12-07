@@ -344,19 +344,17 @@ private final class HTMLWebView: WKWebView {
     }
 }
 
-private final class HTMLLinkControl: UIControl {
+private final class HTMLLinkControl: UIButton {
     var url: URL?
     var onTap: ((URL) -> Void)?
-    private let tap = UITapGestureRecognizer()
-    private let longPress = UILongPressGestureRecognizer()
     private var startInWindow: CGPoint?
-    private var beganAt: TimeInterval = 0
+    private var began = Date()
     private var moved = false
     private var armed = false
     /// A finger that travels farther than this is a scroll, not a tap.
-    private let maxTravel: CGFloat = 12
-    /// At least this long is a long press, which must not open the link.
-    private let maxTapDuration: TimeInterval = 0.4
+    private let maxTravel: CGFloat = 18
+    /// A press held longer than this is a long press and must not open the link.
+    private let maxTapDuration: TimeInterval = 0.9
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -364,56 +362,33 @@ private final class HTMLLinkControl: UIControl {
         accessibilityTraits = .link
         backgroundColor = .clear
         isUserInteractionEnabled = true
-        tap.addTarget(self, action: #selector(tapped))
-        tap.cancelsTouchesInView = false
-        longPress.minimumPressDuration = maxTapDuration
-        longPress.allowableMovement = maxTravel
-        longPress.cancelsTouchesInView = false
-        // The tap waits until a hold fails. It does not wait on the scroll pan: that pan
-        // stays possible through a stationary tap and would swallow every one. Movement
-        // still fails the tap, and a pan is free to scroll because neither recognizer cancels touches.
-        tap.require(toFail: longPress)
-        addGestureRecognizer(longPress)
-        addGestureRecognizer(tap)
+        // Touch-up inside is the completed tap. The scroll view cancels the touch when a pan
+        // begins, so a swipe never arrives here. Neither recognizer cancels the scroll's touches.
+        addTarget(self, action: #selector(lifted), for: .touchUpInside)
     }
 
     required init?(coder: NSCoder) {
         nil
     }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard let web = superview as? WKWebView, web.scrollView.panGestureRecognizer.isEnabled else { return }
-        tap.require(toFail: web.scrollView.panGestureRecognizer)
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesBegan(touches, with: event)
+        began = Date()
         startInWindow = touches.first?.location(in: nil)
-        beganAt = touches.first?.timestamp ?? 0
         moved = false
+        super.touchesBegan(touches, with: event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesMoved(touches, with: event)
-        guard let start = startInWindow, let point = touches.first?.location(in: nil) else { return }
-        if hypot(point.x - start.x, point.y - start.y) > maxTravel { moved = true }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        let duration = (touches.first?.timestamp ?? beganAt) - beganAt
-        let inside = touches.first.map { bounds.contains($0.location(in: self)) } ?? false
-        // Touch-up inside, after little or no movement, and not a long press.
-        // touchesCancelled (the scroll view took the pan) does not reach here.
-        if !moved, inside, duration >= 0, duration < maxTapDuration {
-            fire()
+        if let start = startInWindow, let point = touches.first?.location(in: nil),
+           hypot(point.x - start.x, point.y - start.y) > maxTravel {
+            moved = true
         }
+        super.touchesMoved(touches, with: event)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesCancelled(touches, with: event)
         moved = true
+        super.touchesCancelled(touches, with: event)
     }
 
     override func accessibilityActivate() -> Bool {
@@ -421,7 +396,8 @@ private final class HTMLLinkControl: UIControl {
         return true
     }
 
-    @objc private func tapped() {
+    @objc private func lifted() {
+        guard !moved, Date().timeIntervalSince(began) < maxTapDuration else { return }
         fire()
     }
 
