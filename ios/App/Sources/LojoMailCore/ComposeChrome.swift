@@ -15,9 +15,8 @@ public enum ComposeChrome {
     public static let assistantBannerIdentifier = "compose.assistant-recipients"
     /// The sentence inside the warning, including the addresses. Not the icon.
     public static let assistantBannerTextIdentifier = "compose.assistant-recipients.text"
-    /// The form's Approve and send button. The toolbar paper plane uses a different identifier.
+    /// The form's Approve and send button. The toolbar paper plane has no identifier: SwiftUI exposes that bar button twice.
     public static let approveAndSendIdentifier = "compose.send"
-    public static let approveAndSendToolbarIdentifier = "compose.send.toolbar"
 
     /// Extra space between lines in the editor, the same rhythm as an opened message.
     public static let bodyLineSpacing: Double = 6

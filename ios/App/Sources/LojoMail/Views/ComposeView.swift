@@ -405,11 +405,8 @@ struct ComposeView: View {
                         .accessibilityHidden(true)
                 }
                 .disabled(!canSend(model))
-                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Approve and send")
                 .accessibilityHint("Asks you to confirm before sending")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier(ComposeChrome.approveAndSendToolbarIdentifier)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {

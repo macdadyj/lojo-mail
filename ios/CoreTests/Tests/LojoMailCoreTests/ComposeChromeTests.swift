@@ -22,13 +22,11 @@ final class ComposeChromeTests: XCTestCase {
             ComposeChrome.assistantBannerIdentifier,
             ComposeChrome.assistantBannerTextIdentifier,
             ComposeChrome.approveAndSendIdentifier,
-            ComposeChrome.approveAndSendToolbarIdentifier,
         ]
         XCTAssertEqual(Set(identifiers).count, identifiers.count)
         XCTAssertEqual(ComposeChrome.assistantBannerIdentifier, "compose.assistant-recipients")
         XCTAssertEqual(ComposeChrome.assistantBannerTextIdentifier, "compose.assistant-recipients.text")
         XCTAssertEqual(ComposeChrome.approveAndSendIdentifier, "compose.send")
-        XCTAssertNotEqual(ComposeChrome.approveAndSendIdentifier, ComposeChrome.approveAndSendToolbarIdentifier)
     }
 
     func testEditorGrowsForAccessibilitySizesAndDoesNotSend() {

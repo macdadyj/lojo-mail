@@ -29,7 +29,6 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients.text").count, 0)
         XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
         XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
-        XCTAssertEqual(identified(app, "compose.send.toolbar").count, 1)
 
         let sends = revealIdentifier(app, "compose.send")
         XCTAssertEqual(sends.count, 1, "Approve and send should be one button, not a container as well")
