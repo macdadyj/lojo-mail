@@ -193,7 +193,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             onFailure()
         }
 
-        private func measure(_ webView: WKWebView) async {
+        fileprivate func measure(_ webView: WKWebView) async {
             let heightValue = try? await webView.evaluateJavaScript(
                 "Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight))"
             )
