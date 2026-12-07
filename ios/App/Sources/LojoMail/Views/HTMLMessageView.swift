@@ -1,5 +1,6 @@
 import LojoMailCore
 import SwiftUI
+import UIKit
 @preconcurrency import WebKit
 
 /// HTML mail inside the message scroll view. JavaScript is off, remote images and other
@@ -109,6 +110,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             view.accessibilityValue = spoken
         }
         let key = "\(scheme.rawValue)\n\(html)"
+        if view.bounds.width > 1,
+           context.coordinator.loadedKey == key,
+           abs(view.bounds.width - context.coordinator.measuredWidth) > 1 {
+            context.coordinator.measuredWidth = view.bounds.width
+            Task { await context.coordinator.measure(view) }
+        }
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
         context.coordinator.allowedDocumentLoad = false
@@ -144,6 +151,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
+        var measuredWidth: CGFloat = 0
+        private var linkControls: [HTMLLinkControl] = []
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -202,6 +211,82 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 webView.accessibilityLabel = label
                 webView.accessibilityValue = label
             }
+            measuredWidth = webView.bounds.width
+            let boxes = Self.linkBoxes(try? await webView.evaluateJavaScript(Self.linkScript))
+            installLinks(boxes, on: webView, summary: label)
+        }
+
+        /// WebKit's own link elements do not navigate when JavaScript is off, so a VoiceOver or UI-test
+        /// tap never reaches the reader. These controls sit on the anchors and use the same callback.
+        /// A finger tap here is a real tap, so a trusted sender may still open immediately.
+        private func installLinks(_ boxes: [LinkBox], on webView: WKWebView, summary: String) {
+            linkControls.forEach { $0.removeFromSuperview() }
+            linkControls = boxes.compactMap { box in
+                guard let url = URL(string: box.href), Self.tappable(url) else { return nil }
+                let control = HTMLLinkControl(frame: box.rect)
+                control.accessibilityLabel = box.text.isEmpty ? (url.host ?? url.absoluteString) : box.text
+                control.onTap = { [weak self] url in
+                    self?.onLink(url, true)
+                }
+                webView.addSubview(control)
+                return control
+            }
+            let text = UIAccessibilityElement(accessibilityContainer: webView)
+            text.accessibilityLabel = summary
+            text.accessibilityValue = summary
+            text.accessibilityFrameInContainerSpace = CGRect(origin: .zero, size: webView.bounds.size)
+            // Links stay the hittable elements. The summary is the message text for VoiceOver.
+            var elements: [Any] = linkControls
+            if !summary.isEmpty { elements.append(text) }
+            webView.accessibilityElements = elements
+        }
+
+        private static func tappable(_ url: URL) -> Bool {
+            switch url.scheme?.lowercased() {
+            case "http", "https", "mailto": true
+            default: false
+            }
+        }
+
+        private static let linkScript = """
+        (function() {
+          var nodes = document.querySelectorAll('a[href]');
+          var out = [];
+          for (var i = 0; i < nodes.length; i++) {
+            var link = nodes[i];
+            var rect = link.getBoundingClientRect();
+            if (rect.width < 1 || rect.height < 1) continue;
+            var text = (link.innerText || '').replace(/\\s+/g, ' ').trim();
+            out.push({href: link.getAttribute('href') || '', text: text, x: rect.left, y: rect.top, w: rect.width, h: rect.height});
+          }
+          return JSON.stringify(out);
+        })()
+        """
+
+        private static func linkBoxes(_ value: Any?) -> [LinkBox] {
+            let raw: String?
+            if let string = value as? String {
+                raw = string
+            } else if let string = value as? NSString {
+                raw = string as String
+            } else {
+                raw = nil
+            }
+            guard let raw, let data = raw.data(using: .utf8),
+                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+            return rows.compactMap { row in
+                guard let href = row["href"] as? String, !href.isEmpty else { return nil }
+                let text = row["text"] as? String ?? ""
+                func number(_ key: String) -> CGFloat {
+                    if let number = row[key] as? NSNumber { return CGFloat(truncating: number) }
+                    if let double = row[key] as? Double { return CGFloat(double) }
+                    return 0
+                }
+                let width = number("w")
+                let height = number("h")
+                guard width > 1, height > 1 else { return nil }
+                return LinkBox(href: href, text: text, rect: CGRect(x: number("x"), y: number("y"), width: width, height: max(height, 22)))
+            }
         }
 
         private static func kind(_ type: WKNavigationType) -> HTMLNavigation.Kind {
@@ -233,5 +318,40 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if let int = value as? Int { return CGFloat(int) }
             return nil
         }
+    }
+}
+
+private struct LinkBox {
+    var href: String
+    var text: String
+    var rect: CGRect
+}
+
+/// A clear control over one anchor. WebKit does not turn an accessibility tap into a navigation
+/// while page JavaScript is off, so the tap is handled here and still goes through the link guard.
+private final class HTMLLinkControl: UIControl {
+    var url: URL?
+    var onTap: ((URL) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .link
+        backgroundColor = .clear
+        addTarget(self, action: #selector(fire), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    @objc private func fire() {
+        guard let url else { return }
+        onTap?(url)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        fire()
+        return true
     }
 }
