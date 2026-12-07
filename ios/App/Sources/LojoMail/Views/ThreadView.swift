@@ -607,6 +607,7 @@ struct MessageCard<MessageMenu: View>: View {
                 HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openHTMLLink) {
                     htmlFailed = true
                 }
+                messageLinks
             } else if let rendered = fallbackParts, !rendered.isEmpty {
                 selectable(messageAttributedString(rendered, direct: linksOpenDirectly))
             } else {
@@ -624,6 +625,50 @@ struct MessageCard<MessageMenu: View>: View {
                 ProgressView()
                 Text("Decrypting…").font(.subheadline).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// Anchors from the HTML, listed under the web view. A row uses the same activation as a finger tap.
+    private var htmlLinks: [MessageLink] {
+        (parts ?? []).compactMap { part in
+            if case .link(let link) = part { return link }
+            return nil
+        }
+    }
+
+    @ViewBuilder
+    private var messageLinks: some View {
+        let links = htmlLinks
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Links in this message")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                    let host = MessageLinks.shortenedDisplay(domain: link.domain)
+                    Button {
+                        if let url = URL(string: link.href) {
+                            openMessageLink(url, allowDirectOpen: true)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link.text)
+                                .font(.body)
+                                .foregroundStyle(Theme.accent)
+                                .multilineTextAlignment(.leading)
+                            Text(host)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("mail.message.link")
+                    .accessibilityLabel("\(link.text), \(host)")
+                }
+            }
+            .padding(.top, 8)
         }
     }
 

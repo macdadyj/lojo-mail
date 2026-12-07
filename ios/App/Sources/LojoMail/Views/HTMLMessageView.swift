@@ -14,7 +14,6 @@ struct HTMLMessageView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var height: CGFloat = 44
-    @State private var anchors: [HTMLLinkAnchor] = []
 
     private var paletteScheme: MailPalette.Scheme {
         switch colorScheme {
@@ -32,59 +31,12 @@ struct HTMLMessageView: View {
             identifier: identifier,
             height: $height,
             onLink: onLink,
-            onFailure: onFailure,
-            onAnchors: { anchors = $0 }
+            onFailure: onFailure
         )
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: max(height, 1))
-        .overlay { linkAnchors }
         .clipped()
     }
-
-    /// Clear controls over the anchors. A short tap asks or opens. A drag scrolls. A long press does not fire.
-    private var linkAnchors: some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(anchors) { anchor in
-                HTMLLinkButton(anchor: anchor, onLink: onLink)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-/// Sits on one anchor. The gesture runs alongside the message scroll view, so a pan is not a tap.
-private struct HTMLLinkButton: View {
-    var anchor: HTMLLinkAnchor
-    var onLink: (URL, Bool) -> Void
-    @State private var held = false
-
-    var body: some View {
-        Color.black.opacity(0.01)
-            .frame(width: max(anchor.rect.width, 24), height: max(anchor.rect.height, 24))
-            .contentShape(Rectangle())
-            .accessibilityLabel(anchor.label)
-            .accessibilityAddTraits(.isButton)
-            // A tap gesture does not claim a drag, so the message scroll view keeps the pan.
-            .onTapGesture {
-                if held {
-                    held = false
-                    return
-                }
-                onLink(anchor.url, true)
-            }
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.45, maximumDistance: 18)
-                    .onEnded { _ in held = true }
-            )
-            .position(x: anchor.rect.midX, y: anchor.rect.midY)
-    }
-}
-
-struct HTMLLinkAnchor: Identifiable {
-    var id: String
-    var url: URL
-    var label: String
-    var rect: CGRect
 }
 
 private struct HTMLWebRepresentable: UIViewRepresentable {
@@ -95,10 +47,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     @Binding var height: CGFloat
     var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
-    var onAnchors: ([HTMLLinkAnchor]) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(height: $height, onLink: onLink, onFailure: onFailure, onAnchors: onAnchors)
+        Coordinator(height: $height, onLink: onLink, onFailure: onFailure)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -150,7 +101,6 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.height = $height
         context.coordinator.onLink = onLink
         context.coordinator.onFailure = onFailure
-        context.coordinator.onAnchors = onAnchors
         context.coordinator.plainText = plainText
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
@@ -198,17 +148,15 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var height: Binding<CGFloat>
         var onLink: (URL, Bool) -> Void
         var onFailure: () -> Void
-        var onAnchors: ([HTMLLinkAnchor]) -> Void
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
         var measuredWidth: CGFloat = 0
 
-        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void, onAnchors: @escaping ([HTMLLinkAnchor]) -> Void) {
+        init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
             self.onLink = onLink
             self.onFailure = onFailure
-            self.onAnchors = onAnchors
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -263,67 +211,6 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 webView.accessibilityValue = label
             }
             measuredWidth = webView.bounds.width
-            let boxes = Self.linkBoxes(try? await webView.evaluateJavaScript(Self.linkScript))
-            publishAnchors(boxes)
-        }
-
-        /// SwiftUI draws the tappable anchors. WebKit does not navigate a link while JavaScript is off.
-        private func publishAnchors(_ boxes: [LinkBox]) {
-            let anchors = boxes.compactMap { box -> HTMLLinkAnchor? in
-                guard let url = URL(string: box.href), Self.tappable(url) else { return nil }
-                let label = box.text.isEmpty ? (url.host ?? url.absoluteString) : box.text
-                let id = "\(label)|\(Int(box.rect.minX))|\(Int(box.rect.minY))"
-                return HTMLLinkAnchor(id: id, url: url, label: label, rect: box.rect)
-            }
-            onAnchors(anchors)
-        }
-
-        private static func tappable(_ url: URL) -> Bool {
-            switch url.scheme?.lowercased() {
-            case "http", "https", "mailto": true
-            default: false
-            }
-        }
-
-        private static let linkScript = """
-        (function() {
-          var nodes = document.querySelectorAll('a[href]');
-          var out = [];
-          for (var i = 0; i < nodes.length; i++) {
-            var link = nodes[i];
-            var rect = link.getBoundingClientRect();
-            if (rect.width < 1 || rect.height < 1) continue;
-            var text = (link.innerText || '').replace(/\\s+/g, ' ').trim();
-            out.push({href: link.getAttribute('href') || '', text: text, x: rect.left, y: rect.top, w: rect.width, h: rect.height});
-          }
-          return JSON.stringify(out);
-        })()
-        """
-
-        private static func linkBoxes(_ value: Any?) -> [LinkBox] {
-            let raw: String?
-            if let string = value as? String {
-                raw = string
-            } else if let string = value as? NSString {
-                raw = string as String
-            } else {
-                raw = nil
-            }
-            guard let raw, let data = raw.data(using: .utf8),
-                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-            return rows.compactMap { row in
-                guard let href = row["href"] as? String, !href.isEmpty else { return nil }
-                let text = row["text"] as? String ?? ""
-                func number(_ key: String) -> CGFloat {
-                    if let number = row[key] as? NSNumber { return CGFloat(truncating: number) }
-                    if let double = row[key] as? Double { return CGFloat(double) }
-                    return 0
-                }
-                let width = number("w")
-                let height = number("h")
-                guard width > 1, height > 1 else { return nil }
-                return LinkBox(href: href, text: text, rect: CGRect(x: number("x"), y: number("y"), width: width, height: max(height, 22)))
-            }
         }
 
         private static func kind(_ type: WKNavigationType) -> HTMLNavigation.Kind {
@@ -356,10 +243,4 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             return nil
         }
     }
-}
-
-private struct LinkBox {
-    var href: String
-    var text: String
-    var rect: CGRect
 }
