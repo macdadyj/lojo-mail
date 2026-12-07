@@ -311,6 +311,10 @@ final class MailUITests: XCTestCase {
             scrollMessageToBottom(body, in: app, name: item.id)
             scrollMessageToTop(body, in: app)
             if item.html && item.verified { shot(app, "nextdoor-message") }
+            if item.html {
+                assertSwipeAndLongPressOnALinkDoNotOpen(app, body: body, name: item.id)
+                scrollMessageToTop(body, in: app)
+            }
             tapNextdoorLinks(app, name: item.id)
             XCTAssertEqual(app.state, .runningForeground)
             let back = app.navigationBars.buttons["Inbox"]
@@ -693,6 +697,33 @@ final class MailUITests: XCTestCase {
             }
         }
         XCTAssertLessThanOrEqual(body.frame.maxY, window.maxY + 24, "\(name) bottom stayed off screen. body=\(body.frame)")
+    }
+
+    /// A swipe that starts on a link scrolls the message. A long press does not open it.
+    private func assertSwipeAndLongPressOnALinkDoNotOpen(_ app: XCUIApplication, body: XCUIElement, name: String) {
+        let link = hittableNextdoorLink(app)
+        XCTAssertTrue(link.waitForExistence(timeout: 4), "\(name) has no link to swipe")
+        XCTAssertTrue(link.isHittable, "\(name) link is not on screen")
+        link.press(forDuration: 1.1)
+        XCTAssertFalse(app.buttons["Open in Safari"].waitForExistence(timeout: 1), "\(name) long press opened the link")
+
+        let before = body.frame.minY
+        let start = link.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: -260))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertFalse(app.buttons["Open in Safari"].waitForExistence(timeout: 1), "\(name) swipe on a link opened the sheet")
+        XCTAssertLessThan(body.frame.minY, before - 24, "\(name) swipe on a link did not scroll. before=\(before) after=\(body.frame.minY)")
+    }
+
+    private func hittableNextdoorLink(_ app: XCUIApplication) -> XCUIElement {
+        let predicate = NSPredicate(format: "label == 'See the post' OR label BEGINSWITH 'nextdoor.com'")
+        let query = app.links.matching(predicate)
+        let limit = min(query.count, 6)
+        for index in 0..<limit {
+            let link = query.element(boundBy: index)
+            if link.exists, link.isHittable { return link }
+        }
+        return query.firstMatch
     }
 
     private func tapNextdoorLinks(_ app: XCUIApplication, name: String) {
