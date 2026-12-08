@@ -58,9 +58,45 @@ final class MailUITests: XCTestCase {
         let confirmAgain = alert.buttons["Send to these addresses"].firstMatch
         XCTAssertTrue(confirmAgain.waitForExistence(timeout: 2))
         confirmAgain.tap()
-        XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+        // One confirm. The UI-test mailbox cannot reach the server, so that attempt is refused once
+        // and the draft stays open. A real send would toast "Sent" and leave this screen.
+        XCTAssertTrue(waitUntilGone(app, "Send to these addresses"), "The confirmation stayed up after send")
+        XCTAssertTrue(waitForLabel(app, "You're offline. Showing what was last loaded."), "Confirm did not send")
+        XCTAssertFalse(anyLabeled(app, "Sent").exists, "Confirm reported more than one send")
+        XCTAssertTrue(app.navigationBars["Review draft"].firstMatch.waitForExistence(timeout: 4), "Confirm left the draft")
         shot(app, "after-assistant-recipient-confirm")
+    }
+
+    private func anyLabeled(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// The refusal is inserted above Approve and send, which is already scrolled into view.
+    private func waitForLabel(_ app: XCUIApplication, _ label: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var lookedUp = false
+        while Date() < deadline {
+            if anyLabeled(app, label).exists { return true }
+            if !lookedUp {
+                let list = app.collectionViews.firstMatch
+                if list.exists { list.swipeDown() } else { app.swipeDown() }
+                lookedUp = true
+            } else {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+        }
+        return anyLabeled(app, label).exists
+    }
+
+    /// Counts matches instead of waiting on one element, so a nested SwiftUI button does not throw.
+    private func waitUntilGone(_ app: XCUIApplication, _ label: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        let query = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        while Date() < deadline {
+            if query.count == 0 { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return query.count == 0
     }
 
     private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
