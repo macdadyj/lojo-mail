@@ -39,6 +39,8 @@ final class ComposeModel {
     var conflictArmed = true
     var sentMessageId: String?
     var preparing = false
+    /// Addresses SI or an assistant added. Cleared from the banner when Jon deletes them from the fields.
+    private(set) var assistantAdded: [String] = []
     /// Picked in Compose and not on the server yet. Memory only.
     private(set) var attachments: [OutgoingAttachment] = []
     private(set) var thumbnails: [UUID: UIImage] = [:]
@@ -84,6 +86,11 @@ final class ComposeModel {
         !attachments.isEmpty || (saved.map { $0 != fields } ?? !(fields.to.isEmpty && fields.subject.isEmpty && fields.text.isEmpty))
     }
     var closed: Bool { draft.map { !$0.status.editable } ?? false }
+
+    /// Assistant-added addresses that are still in To, Cc, or Bcc.
+    var pendingAssistantRecipients: [String] {
+        AssistantRecipientNotice.stillPresent(assistantAdded, in: fields)
+    }
 
     // MARK: Attachments
 
@@ -200,6 +207,7 @@ final class ComposeModel {
         draft = view.draft
         fields = next
         saved = next
+        assistantAdded = AssistantRecipientNotice.flagged(view)
         model.upsertDraft(view)
     }
 

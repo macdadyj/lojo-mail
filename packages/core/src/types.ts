@@ -22,9 +22,18 @@ export type Actor = "human" | "agent";
  */
 export type TrashActor = "human" | "bridge" | `agent:${string}` | `bot:${string}`;
 
+/**
+ * Who put an address on a reply draft.
+ * `thread` was already on the messages being answered (From, To, or Cc).
+ * `user` was typed by Jon. `assistant` was added by SI or another assistant.
+ */
+export type RecipientOrigin = "thread" | "user" | "assistant";
+
 export interface Address {
   name?: string;
   email: string;
+  /** Set on draft recipients. Absent on mail that was received or sent. */
+  origin?: RecipientOrigin;
 }
 
 export interface AttachmentMeta {
@@ -370,4 +379,9 @@ export interface MessageView {
 export interface DraftView {
   draft: Omit<Draft, "sealed" | "approvalTokenHash">;
   text: string | null;
+  /**
+   * Recipients SI or an assistant added who were not on the thread and not typed by Jon.
+   * They stay on the draft. The client has to show them before send.
+   */
+  assistantAddedRecipients: string[];
 }

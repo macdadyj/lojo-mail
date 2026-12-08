@@ -383,6 +383,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         ...(pgp ? { pgp } : {}),
       },
       actorOf(principal),
+      { userTyped: draftOriginOf(principal) !== "agent" },
     );
     return c.json(await mailbox.getDraft(draft.id, { withText: canReadText(principal) }));
   });

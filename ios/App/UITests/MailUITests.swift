@@ -7,6 +7,114 @@ final class MailUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testAssistantAddedRecipientsWarnAndCancelStaysTheDismissal() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LojoMailUITest", "-LojoMailUITestScreen", "draft"]
+        app.launchEnvironment = ["LOJO_DRAFT": "drf_uitest_added"]
+        app.launch()
+
+        let banners = identified(app, "compose.assistant-recipients")
+        XCTAssertTrue(banners.firstMatch.waitForExistence(timeout: 8), "The warning banner did not appear when the draft opened")
+        XCTAssertEqual(banners.count, 1, "VoiceOver should land on one banner element")
+        let spoken = banners.firstMatch.label
+        XCTAssertTrue(spoken.contains("quoted-spy@outside.example"))
+        XCTAssertTrue(spoken.contains("blind-spy@outside.example"))
+        XCTAssertTrue(spoken.contains("not on the original thread"))
+        let sentences = identified(app, "compose.assistant-recipients.text")
+        XCTAssertLessThanOrEqual(sentences.count, 1, "The banner sentence must not also be the icon")
+        if sentences.count == 1 {
+            XCTAssertTrue(sentences.firstMatch.label.contains("quoted-spy@outside.example"))
+        }
+        XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients").count, 0)
+        XCTAssertEqual(app.images.matching(identifier: "compose.assistant-recipients.text").count, 0)
+        XCTAssertEqual(composeValue(app, "compose.cc"), "quoted-spy@outside.example")
+        XCTAssertEqual(composeValue(app, "compose.bcc"), "blind-spy@outside.example")
+
+        let sends = revealIdentifier(app, "compose.send")
+        XCTAssertEqual(sends.count, 1, "Approve and send should be one button, not a container as well")
+        let send = app.buttons["compose.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        send.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 6), "The confirmation did not appear")
+        let confirm = alert.buttons["Send to these addresses"].firstMatch
+        let cancel = alert.buttons["Cancel"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 2), "The confirm button did not appear")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2), "Cancel did not appear")
+        cancel.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["You're offline. Showing what was last loaded."].exists)
+        XCTAssertFalse(app.staticTexts["Sent"].exists)
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<6 where !banners.firstMatch.exists {
+            if list.exists { list.swipeDown() } else { app.swipeDown() }
+        }
+        XCTAssertTrue(banners.firstMatch.waitForExistence(timeout: 2), "Cancel removed the warning")
+
+        let sendAgain = revealIdentifier(app, "compose.send")
+        XCTAssertEqual(sendAgain.count, 1)
+        sendAgain.firstMatch.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 6))
+        let confirmAgain = alert.buttons["Send to these addresses"].firstMatch
+        XCTAssertTrue(confirmAgain.waitForExistence(timeout: 2))
+        confirmAgain.tap()
+        // One confirm. The UI-test mailbox cannot reach the server, so that attempt is refused once
+        // and the draft stays open. A real send would toast "Sent" and leave this screen.
+        XCTAssertTrue(waitUntilGone(app, "Send to these addresses"), "The confirmation stayed up after send")
+        XCTAssertTrue(waitForLabel(app, "You're offline. Showing what was last loaded."), "Confirm did not send")
+        XCTAssertFalse(anyLabeled(app, "Sent").exists, "Confirm reported more than one send")
+        XCTAssertTrue(app.navigationBars["Review draft"].firstMatch.waitForExistence(timeout: 4), "Confirm left the draft")
+        shot(app, "after-assistant-recipient-confirm")
+    }
+
+    private func anyLabeled(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// The refusal is inserted above Approve and send, which is already scrolled into view.
+    private func waitForLabel(_ app: XCUIApplication, _ label: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var lookedUp = false
+        while Date() < deadline {
+            if anyLabeled(app, label).exists { return true }
+            if !lookedUp {
+                let list = app.collectionViews.firstMatch
+                if list.exists { list.swipeDown() } else { app.swipeDown() }
+                lookedUp = true
+            } else {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+        }
+        return anyLabeled(app, label).exists
+    }
+
+    /// Counts matches instead of waiting on one element, so a nested SwiftUI button does not throw.
+    private func waitUntilGone(_ app: XCUIApplication, _ label: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        let query = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        while Date() < deadline {
+            if query.count == 0 { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return query.count == 0
+    }
+
+    private func identified(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
+    }
+
+    /// The form button sits below the message. It is not in the accessibility tree until the list scrolls to it.
+    private func revealIdentifier(_ app: XCUIApplication, _ identifier: String) -> XCUIElementQuery {
+        var query = identified(app, identifier)
+        if query.firstMatch.exists { return query }
+        for _ in 0..<8 {
+            app.swipeUp()
+            query = identified(app, identifier)
+            if query.firstMatch.exists { return query }
+        }
+        return query
+    }
+
     func testTabsDoNotIncludeReview() {
         let app = launch()
         XCTAssertTrue(app.tabBars.buttons["Mail"].waitForExistence(timeout: 8))

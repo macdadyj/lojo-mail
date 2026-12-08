@@ -34,13 +34,21 @@ public enum Folder: String, CaseIterable, Codable, Sendable, Identifiable {
     public static let moveTargets: [Folder] = [.inbox, .archive, .spam, .trash]
 }
 
+/// Who put an address on a reply draft. `thread` was already on the messages being answered.
+public enum RecipientOrigin: String, Codable, Sendable, Hashable {
+    case thread, user, assistant
+}
+
 public struct Address: Codable, Sendable, Hashable {
     public var name: String?
     public var email: String
+    /// Set on draft recipients. Older servers omit it.
+    public var origin: RecipientOrigin?
 
-    public init(name: String? = nil, email: String) {
+    public init(name: String? = nil, email: String, origin: RecipientOrigin? = nil) {
         self.name = name
         self.email = email
+        self.origin = origin
     }
 
     public var display: String {
@@ -235,6 +243,8 @@ public struct Draft: Codable, Sendable, Hashable, Identifiable {
     public var inReplyTo: String?
     public var to: [Address]
     public var cc: [Address]
+    /// Blind recipients. Older servers omit the field.
+    public var bcc: [Address]?
     public var subject: String
     public var status: DraftStatus
     public var origin: DraftAuthor
@@ -279,6 +289,8 @@ public struct DraftAttachmentSupport: Codable, Sendable, Hashable {
 public struct DraftView: Codable, Sendable, Hashable, Identifiable {
     public var draft: Draft
     public var text: String?
+    /// Addresses SI or an assistant added that were not on the thread and not typed by Jon.
+    public var assistantAddedRecipients: [String]?
     public var id: String { draft.id }
 }
 
