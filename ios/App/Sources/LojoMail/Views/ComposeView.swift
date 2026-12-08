@@ -150,7 +150,6 @@ struct ComposeView: View {
         return content
             .alert(title, isPresented: $confirmAssistantSend) {
                 Button(AssistantRecipientNotice.confirmButton) { sendConfirmed(model) }
-                    .accessibilityIdentifier("compose.assistant-send.confirm")
                 Button(AssistantRecipientNotice.confirmCancel, role: .cancel) {}
             } message: {
                 Text(message)

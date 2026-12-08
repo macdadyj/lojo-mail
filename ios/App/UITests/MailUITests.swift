@@ -37,8 +37,8 @@ final class MailUITests: XCTestCase {
         send.tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 6), "The confirmation did not appear")
-        let confirm = alert.buttons["Send to these addresses"]
-        let cancel = alert.buttons["Cancel"]
+        let confirm = alert.buttons["Send to these addresses"].firstMatch
+        let cancel = alert.buttons["Cancel"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 2), "The confirm button did not appear")
         XCTAssertTrue(cancel.waitForExistence(timeout: 2), "Cancel did not appear")
         cancel.tap()
@@ -55,8 +55,9 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(sendAgain.count, 1)
         sendAgain.firstMatch.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 6))
-        XCTAssertTrue(confirm.waitForExistence(timeout: 2))
-        confirm.tap()
+        let confirmAgain = alert.buttons["Send to these addresses"].firstMatch
+        XCTAssertTrue(confirmAgain.waitForExistence(timeout: 2))
+        confirmAgain.tap()
         XCTAssertTrue(app.staticTexts["You're offline. Showing what was last loaded."].waitForExistence(timeout: 4))
         XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
         shot(app, "after-assistant-recipient-confirm")
