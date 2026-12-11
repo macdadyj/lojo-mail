@@ -199,10 +199,8 @@ struct ToastView: View {
             Spacer(minLength: 8)
             if toast.undo != nil {
                 Button("Undo", action: onUndo)
-                    .font(LojoType.subheadlineBold)
-                    .buttonStyle(.plain)
+                    .font(.subheadline.weight(.bold))
                     .accessibilityIdentifier("mail.undo")
-                    .accessibilityLabel("Undo")
             }
         }
         .padding(.horizontal, 16)
