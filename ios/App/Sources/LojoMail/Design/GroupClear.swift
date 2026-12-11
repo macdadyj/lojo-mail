@@ -20,8 +20,8 @@ struct GroupClear<Content: View>: View {
     @State private var drag: CGFloat = 0
     @State private var resting: CGFloat = 0
 
-    /// How far the cards travel before the check is full and a release archives them.
-    private let travel: CGFloat = 156
+    /// How far the cards travel before a release archives them. A shorter drag only reveals the check.
+    private let travel: CGFloat = 280
     private var shift: CGFloat { min(max(drag, resting), travel) }
     private var fill: CGFloat { min(1, shift / travel) }
 
@@ -48,7 +48,7 @@ struct GroupClear<Content: View>: View {
             if traveled >= travel {
                 settle(travel)
                 commit()
-            } else if traveled > 32 {
+            } else if traveled > 28 {
                 settle(travel)
             } else {
                 settle(0)
@@ -123,7 +123,9 @@ private struct GroupPanHost: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onChange: (CGFloat) -> Void
         var onEnd: (CGFloat) -> Void
+        weak var anchor: AnchorView?
         let pan = UIPanGestureRecognizer()
+        private var armed = false
 
         init(onChange: @escaping (CGFloat) -> Void, onEnd: @escaping (CGFloat) -> Void) {
             self.onChange = onChange
@@ -134,14 +136,27 @@ private struct GroupPanHost: UIViewRepresentable {
             pan.cancelsTouchesInView = false
         }
 
+        private func startedHere(_ gesture: UIPanGestureRecognizer) -> Bool {
+            guard let anchor, let host = gesture.view, anchor.bounds.width > 20 else { return false }
+            let point = gesture.location(in: host)
+            let frame = anchor.convert(anchor.bounds, to: host)
+            return frame.insetBy(dx: -12, dy: -8).contains(point)
+        }
+
         @objc func panned(_ gesture: UIPanGestureRecognizer) {
-            let translation = gesture.translation(in: gesture.view)
-            guard abs(translation.x) > abs(translation.y) || gesture.state != .changed else { return }
-            let traveled = max(0, -translation.x)
             switch gesture.state {
+            case .began:
+                armed = startedHere(gesture)
             case .changed:
-                onChange(traveled)
+                guard armed else { return }
+                let translation = gesture.translation(in: gesture.view)
+                guard abs(translation.x) > abs(translation.y) else { return }
+                onChange(max(0, -translation.x))
             case .ended, .cancelled, .failed:
+                let translation = gesture.translation(in: gesture.view)
+                let traveled = armed ? max(0, -translation.x) : 0
+                armed = false
+                guard traveled > 0 else { return }
                 onEnd(traveled)
             default:
                 break
@@ -149,17 +164,12 @@ private struct GroupPanHost: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            let velocity = pan.velocity(in: pan.view)
-            return velocity.x < -40 && abs(velocity.x) > abs(velocity.y) * 1.3
+            guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            return startedHere(gesture)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            false
-        }
-
-        /// A leftward drag claims the touch before the list scroll does.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer && other !== pan
+            true
         }
     }
 
@@ -177,8 +187,17 @@ private struct GroupPanHost: UIViewRepresentable {
         }
 
         func attachIfNeeded() {
-            guard let coordinator, coordinator.pan.view == nil, let host = superview, host.bounds.width > 40 else { return }
-            host.addGestureRecognizer(coordinator.pan)
+            guard let coordinator, coordinator.pan.view == nil else { return }
+            coordinator.anchor = self
+            var view: UIView? = self
+            while let current = view {
+                if current is UIScrollView {
+                    current.addGestureRecognizer(coordinator.pan)
+                    return
+                }
+                view = current.superview
+            }
+            window?.addGestureRecognizer(coordinator.pan)
         }
     }
 }

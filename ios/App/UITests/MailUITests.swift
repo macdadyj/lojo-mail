@@ -424,8 +424,8 @@ final class MailUITests: XCTestCase {
         for _ in 0..<6 where target.exists && !target.isHittable {
             app.swipeUp()
         }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
