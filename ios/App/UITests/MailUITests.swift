@@ -424,10 +424,15 @@ final class MailUITests: XCTestCase {
         for _ in 0..<6 where target.exists && !target.isHittable {
             app.swipeUp()
         }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.45))
-        start.press(forDuration: 0.2, thenDragTo: end)
-        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let clearId = "mail.group.clear.2026-10-15-ada-at-example-com"
+        var clear = app.buttons[clearId]
+        if !clear.waitForExistence(timeout: 2) {
+            target.swipeLeft()
+            clear = app.buttons[clearId]
+        }
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         shot(app, "swipe-clear")
         clear.tap()
@@ -474,7 +479,9 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
         let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
-        if !row.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !row.isHittable {
+            app.swipeUp()
+        }
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         XCTAssertTrue(body.waitForExistence(timeout: 8))
@@ -638,14 +645,23 @@ final class MailUITests: XCTestCase {
     private func openFolder(_ app: XCUIApplication, _ title: String) {
         XCTAssertTrue(app.buttons["mail.folders"].waitForExistence(timeout: 4))
         app.buttons["mail.folders"].tap()
-        let exact = app.buttons[title]
-        if exact.waitForExistence(timeout: 3) {
-            exact.tap()
+        let inMenu = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'mail.folder.' AND (label == %@ OR label BEGINSWITH %@)",
+            title,
+            title + " "
+        ))
+        if inMenu.firstMatch.waitForExistence(timeout: 3) {
+            inMenu.firstMatch.tap()
             return
         }
-        let prefixed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        XCTAssertTrue(prefixed.waitForExistence(timeout: 2), "Folder \(title) is missing")
-        prefixed.tap()
+        let labeled = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title))
+        for index in 0..<labeled.count {
+            let button = labeled.element(boundBy: index)
+            if button.identifier.hasPrefix("nav.") { continue }
+            button.tap()
+            return
+        }
+        XCTFail("Folder \(title) is missing")
     }
 
     @discardableResult

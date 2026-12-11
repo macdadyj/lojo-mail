@@ -383,6 +383,7 @@ struct MailboxView: View {
                     let unread = model.state(item).unreadCount
                     Label(unread > 0 && item != .trash ? "\(item.title) (\(unread))" : item.title, systemImage: item.systemImage)
                 }
+                .accessibilityIdentifier("mail.folder.\(item.rawValue)")
             }
             if !model.mailLabels.isEmpty {
                 Divider()
