@@ -8,6 +8,10 @@ struct LojoMailApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppearancePreference.storageKey) private var appearanceRaw = AppearancePreference.system.rawValue
 
+    init() {
+        LojoType.register()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

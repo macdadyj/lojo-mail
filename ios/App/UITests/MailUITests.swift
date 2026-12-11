@@ -439,6 +439,27 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
     }
 
+    func testThemeLoadsInLightAndDark() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8), "\(appearance): inbox did not open")
+            let theme = app.descendants(matching: .any)["mail.theme"]
+            XCTAssertTrue(theme.waitForExistence(timeout: 6), "\(appearance): theme did not load")
+            XCTAssertTrue(theme.label.localizedCaseInsensitiveContains(appearance), "\(appearance): loaded \(theme.label)")
+            let greeting = app.descendants(matching: .any)["mail.greeting"]
+            XCTAssertTrue(greeting.firstMatch.waitForExistence(timeout: 4), "\(appearance): greeting is missing")
+            let spoken = greeting.firstMatch.label
+            XCTAssertTrue(
+                spoken.contains("Good morning") || spoken.contains("Good afternoon") || spoken.contains("Good evening"),
+                spoken
+            )
+            XCTAssertTrue(app.buttons["mail.filter.all"].waitForExistence(timeout: 4), "\(appearance): All mail chip is missing")
+            XCTAssertTrue(app.buttons["mail.compose"].exists, "\(appearance): compose button is missing")
+            XCTAssertTrue(app.descendants(matching: .any)["nav.pill"].exists, "\(appearance): dock is missing")
+            app.terminate()
+        }
+    }
+
     func testHtmlMessageRendersInLightAndDark() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance: appearance)

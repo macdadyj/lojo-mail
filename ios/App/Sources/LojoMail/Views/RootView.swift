@@ -94,7 +94,8 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dockBar
         }
-        .environment(\.dockClearance, 88)
+        .environment(\.dockClearance, 120)
+        .font(LojoType.body)
         .animation(Theme.spring, value: model.toast?.id)
         .environment(\.openReview, { showReview = true })
     }
@@ -121,12 +122,33 @@ struct RootView: View {
             .padding(.horizontal, 18)
             .padding(.top, 4)
             .padding(.bottom, 6)
-            .background(alignment: .bottom) {
-                ParticleField()
-                    .frame(height: 120)
-                    .padding(.bottom, -12)
-            }
         }
+        .background(alignment: .top) {
+            dockFade
+        }
+    }
+
+    /// Fades the plaster up over the last line of mail so the dock never sits on readable text.
+    private var dockFade: some View {
+        ZStack(alignment: .top) {
+            Theme.canvas
+                .ignoresSafeArea(edges: .bottom)
+            LinearGradient(
+                colors: [Theme.canvas.opacity(0), Theme.canvas],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 40)
+            .offset(y: -40)
+            ParticleField()
+                .frame(height: 64)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .mask(
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .center)
+                )
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var pill: some View {
@@ -146,9 +168,9 @@ struct RootView: View {
             sparkMenu
         }
         .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+        .background(Theme.dock, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+        .shadow(color: Theme.tileShadow.opacity(0.16), radius: 16, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nav.pill")
     }
@@ -169,9 +191,10 @@ struct RootView: View {
     private func dockIcon(_ item: MailDock, selected: Bool) -> some View {
         Image(systemName: item.systemImage)
             .font(.system(size: item.iconPointSize, weight: .semibold))
-            .frame(width: MailDock.hitSize, height: MailDock.hitSize)
+            .frame(width: MailDock.hitSize, height: 34)
             .foregroundStyle(selected ? Theme.onAccent : Theme.bodyText)
-            .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear), in: Circle())
+            .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear), in: Capsule())
+            .frame(width: MailDock.hitSize, height: MailDock.hitSize)
     }
 
     private func dockSelected(_ item: MailDock) -> Bool {
@@ -264,7 +287,7 @@ private struct LockView: View {
             VStack(spacing: 18) {
                 lockIcon
                     .accessibilityHidden(true)
-                Text("LOJO Mail is locked").font(.title2.weight(.semibold)).foregroundStyle(Theme.bodyText)
+                Text("LOJO Mail is locked").font(LojoType.title2).foregroundStyle(Theme.bodyText)
                 if locked {
                     Button(action: unlock) { Label("Unlock with Face ID", systemImage: "faceid") }
                         .buttonStyle(.borderedProminent)

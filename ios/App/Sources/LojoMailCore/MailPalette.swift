@@ -35,8 +35,8 @@ public struct PaletteColor: Equatable, Sendable {
     }
 }
 
-/// LOJO ink and teal. Dark is a warm ink wash, not pure black and not a borrowed plum.
-/// Text and icons stay at WCAG AA on the card, the lighter canvas, and the deeper gradient stop.
+/// Adobe Noon. Warm New Mexico plaster, an adobe red-orange accent, and a sky-blue secondary.
+/// Text and icons stay at WCAG AA on the card, the plaster ground, and the dock.
 public enum MailPalette {
     public enum Scheme: String, Sendable, CaseIterable {
         case light, dark
@@ -52,58 +52,103 @@ public enum MailPalette {
     public static let bodyMinimum = 4.5
     public static let largeMinimum = 3.0
 
-    /// Lifted paper. Lighter than the canvas so a card reads as floating.
+    /// White in the light theme, warm brown in the dark theme. Cards float on the plaster.
     public static func card(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0xFFFCF6)
-        case .dark: PaletteColor(hex: 0x3C4642)
+        case .light: PaletteColor(hex: 0xFFFFFF)
+        case .dark: PaletteColor(hex: 0x2B1E19)
         }
     }
 
-    /// Lighter end of the wash. Text is checked here because it is the harder background.
+    /// Plaster ground. Light is adobe noon (#FFF3E6). Dark is the same clay after sunset.
     public static func canvas(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0xF3EFE6)
-        case .dark: PaletteColor(hex: 0x2A3330)
+        case .light: PaletteColor(hex: 0xFFF3E6)
+        case .dark: PaletteColor(hex: 0x1C1411)
         }
     }
 
-    /// Deeper end of the wash, toward the bottom of the screen.
+    /// The ground is flat. The dock fade uses this same plaster so contrast does not change under it.
     public static func canvasDeep(_ scheme: Scheme) -> PaletteColor {
-        switch scheme {
-        case .light: PaletteColor(hex: 0xE4DDD0)
-        case .dark: PaletteColor(hex: 0x17211F)
-        }
+        canvas(scheme)
     }
 
-    /// Message body. Ink on cream cards, warm white on ink cards.
+    /// Message body.
     public static func bodyText(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x1C1916)
-        case .dark: PaletteColor(hex: 0xF6F1E8)
+        case .light: PaletteColor(hex: 0x33201A)
+        case .dark: PaletteColor(hex: 0xFBEBDD)
         }
     }
 
     public static func secondaryText(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x3E3832)
-        case .dark: PaletteColor(hex: 0xE2DAD0)
+        case .light: PaletteColor(hex: 0x6B5044)
+        case .dark: PaletteColor(hex: 0xCDB3A3)
         }
     }
 
-    /// The mark's teal. Dark enough on cream, light enough on ink.
+    /// Adobe red-orange. Filled chips, the unread dot, and the account mark.
     public static func accent(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x0B5A48)
-        case .dark: PaletteColor(hex: 0x7EEDD4)
+        case .light: PaletteColor(hex: 0xB3441B)
+        case .dark: PaletteColor(hex: 0xFF9F73)
         }
     }
 
-    /// Ink or white that sits on a filled accent control (the clear check, the compose mark).
+    /// Label and icon color on a filled accent control.
     public static func onAccent(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
         case .light: PaletteColor.white
-        case .dark: PaletteColor(hex: 0x1C1916)
+        case .dark: PaletteColor(hex: 0x2A1208)
+        }
+    }
+
+    /// Sky blue. The compose button and every other sender's initials.
+    public static func secondary(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor(hex: 0x245C9E)
+        case .dark: PaletteColor(hex: 0x8FB5F2)
+        }
+    }
+
+    /// Label and icon color on a filled secondary control.
+    public static func onSecondary(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor.white
+        case .dark: PaletteColor(hex: 0x0E2344)
+        }
+    }
+
+    /// Hairline on cards, chips, and the dock.
+    public static func line(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor(hex: 0xF0DCCB)
+        case .dark: PaletteColor(hex: 0x3B2B24)
+        }
+    }
+
+    /// The floating dock. White at noon, a lifted clay at night.
+    public static func dock(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor.white
+        case .dark: PaletteColor(hex: 0x2F211B)
+        }
+    }
+
+    /// Initials sit on this chip. Accent and secondary both clear 4.5:1 here.
+    public static func avatarChip(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor(hex: 0xFCE3D2)
+        case .dark: PaletteColor(hex: 0x43291E)
+        }
+    }
+
+    /// Warm shadow tint. Drawn at low opacity, so it is not a text color.
+    public static func shadow(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor(hex: 0x8A5A3B)
+        case .dark: PaletteColor.black
         }
     }
 
@@ -140,12 +185,9 @@ public enum MailPalette {
         warning(scheme)
     }
 
-    /// Unread dot. Checked as an icon (3:1).
+    /// Unread dot. The accent, checked as an icon (3:1) and used as 9pt text-adjacent mark.
     public static func unread(_ scheme: Scheme) -> PaletteColor {
-        switch scheme {
-        case .light: PaletteColor(hex: 0x0B57D0)
-        case .dark: PaletteColor(hex: 0x7AABFF)
-        }
+        accent(scheme)
     }
 
     /// Filled danger button. Dark red in both schemes so white label text stays above 4.5:1.

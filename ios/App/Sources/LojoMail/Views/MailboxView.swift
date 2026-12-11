@@ -28,6 +28,8 @@ struct MailboxView: View {
     @State private var sharePrompt: Conversation?
     @State private var sharingInFlight = false
     @Environment(\.openReview) private var openReview
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var state: FolderState { model.state(folder) }
 
@@ -61,7 +63,6 @@ struct MailboxView: View {
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { folderMenu }
-                    ToolbarItem(placement: .topBarTrailing) { accountMark }
                     ToolbarItem(placement: .topBarTrailing) { moreMenu }
                     ToolbarItem(placement: .topBarTrailing) { filterButton }
                 }
@@ -140,6 +141,7 @@ struct MailboxView: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
+                if results == nil { inboxHeader }
                 notices
                 if let results {
                     searchResults(results)
@@ -160,6 +162,7 @@ struct MailboxView: View {
         .aboveDock()
         .background(LojoBackground())
         .overlay { overlay }
+        .font(LojoType.body)
     }
 
     @ViewBuilder
@@ -207,7 +210,7 @@ struct MailboxView: View {
             }
             if folder == .trash, !visible.isEmpty {
                 Text("Mail in Trash is kept \(model.rules?.rules.trashRetentionDays ?? 30) days, then purged. Open a message to restore it.")
-                    .font(.footnote)
+                    .font(LojoType.footnoteRegular)
                     .foregroundStyle(Theme.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -221,11 +224,11 @@ struct MailboxView: View {
         ForEach(sections) { day in
             VStack(alignment: .leading, spacing: 12) {
                 dayHeader(day)
-                ForEach(day.groups) { group in
+                ForEach(Array(day.groups.enumerated()), id: \.element.id) { index, group in
                     GroupClear(enabled: canClearGroup, clearIdentifier: group.clearID) {
                         VStack(spacing: 10) {
                             ForEach(group.conversations) { conversation in
-                                conversationCard(conversation, showFolder: showFolder)
+                                conversationCard(conversation, showFolder: showFolder, ink: AvatarInk.alternating(index))
                             }
                         }
                     } onClear: {
@@ -242,29 +245,124 @@ struct MailboxView: View {
 
     private var accountMark: some View {
         let local = model.mailbox.split(separator: "@").first.map(String.init) ?? ""
-        return Avatar(address: Address(name: local.isEmpty ? nil : local, email: model.mailbox), spokenName: "Account")
-            .accessibilityIdentifier("mail.account")
+        return Avatar(
+            address: Address(name: local.isEmpty ? nil : local, email: model.mailbox),
+            spokenName: "Account",
+            account: true
+        )
+        .accessibilityIdentifier("mail.account")
+    }
+
+    private var headerTitle: String {
+        if let labelFilter { return SiLabels.title(labelFilter) }
+        if folder == .inbox { return InboxGreeting.title(at: Date()) }
+        return folder.title
+    }
+
+    private var headerSubtitle: String {
+        if folder == .inbox, labelFilter == nil {
+            return InboxGreeting.summary(conversations: visible).subtitle
+        }
+        let count = visible.count
+        if count == 1 { return "1 conversation" }
+        return "\(count) conversations"
+    }
+
+    private var inboxHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(headerTitle)
+                        .font(LojoType.greeting)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                        .minimumScaleFactor(0.65)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(headerSubtitle)
+                        .font(LojoType.greetingSub)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(headerTitle). \(headerSubtitle)")
+                .accessibilityIdentifier(folder == .inbox && labelFilter == nil ? "mail.greeting" : "mail.folder.header")
+                accountMark
+            }
+            if folder == .inbox {
+                filterChips
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .background(alignment: .topLeading) {
+            let name = colorScheme == .dark ? "dark" : "light"
+            Color.clear
+                .frame(width: 8, height: 8)
+                .accessibilityElement()
+                .accessibilityIdentifier("mail.theme")
+                .accessibilityLabel("Color scheme, \(name)")
+                .accessibilityHidden(false)
+        }
+    }
+
+    private var filterChipModels: [MailFilterChip] {
+        InboxFilters.chips(
+            mailboxLabels: model.mailLabels,
+            messageLabels: state.messages.flatMap(\.labels)
+        )
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(filterChipModels) { chip in
+                    let selected = chip.label == labelFilter
+                    Button {
+                        labelFilter = chip.label
+                    } label: {
+                        Text(chip.title)
+                            .font(LojoType.chip)
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.secondaryText)
+                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
+                            .overlay {
+                                if !selected {
+                                    Capsule().strokeBorder(Theme.line, lineWidth: 1)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(chip.identifier)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .padding(.horizontal, -16)
+        .safeAreaPadding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func dayHeader(_ day: InboxSections.Day) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(day.weekday)
-                .font(.system(.largeTitle, design: .serif))
-                .foregroundStyle(Theme.bodyText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Text(day.stamp)
-                .font(.subheadline.weight(.semibold))
-                .tracking(1.2)
-                .foregroundStyle(Theme.secondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(day.weekday), \(day.stamp)")
-        .accessibilityIdentifier("mail.day.\(day.id)")
+        Text(day.sectionLabel)
+            .font(LojoType.section)
+            .tracking(1.6)
+            .foregroundStyle(Theme.secondaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel(day.sectionLabel == "TODAY" || day.sectionLabel == "YESTERDAY" ? "\(day.sectionLabel.capitalized), \(day.stamp)" : "\(day.weekday), \(day.stamp)")
+            .accessibilityIdentifier("mail.day.\(day.id)")
     }
 
-    private func conversationCard(_ conversation: Conversation, showFolder: Bool) -> some View {
+    private func conversationCard(_ conversation: Conversation, showFolder: Bool, ink: AvatarInk) -> some View {
         let routeFolder = showFolder ? (conversation.latest.folderValue ?? folder) : folder
         return HStack(spacing: 8) {
             if selecting {
@@ -282,16 +380,15 @@ struct MailboxView: View {
                     conversation: conversation,
                     me: model.mailbox,
                     showFolder: showFolder,
+                    ink: ink,
                     voiceOver: folder == .inbox ? inboxVoiceOver(conversation) : nil,
                     onShare: { startListShare(conversation) }
                 )
             }
             .buttonStyle(.plain)
         }
-        .padding(14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
-        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+        .padding(16)
+        .lojoTile()
         .contextMenu { contextActions(conversation) }
     }
 
@@ -342,7 +439,7 @@ struct MailboxView: View {
     private func searchResults(_ messages: [Message]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(MailSearch.resultsTitle(count: messages.count))
-                .font(.subheadline.weight(.semibold))
+                .font(LojoType.subheadlineBold)
                 .foregroundStyle(Theme.secondaryText)
                 .padding(.horizontal, 20)
                 .accessibilityAddTraits(.isHeader)
@@ -709,22 +806,18 @@ struct ConversationRow: View {
     var conversation: Conversation
     var me: String
     var showFolder = false
+    var ink: AvatarInk = .accent
     var voiceOver: InboxRowActions?
     var onShare: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var unreadDot: CGFloat = 9
 
     var body: some View {
         let latest = conversation.latest
         let reading = typeSize.isAccessibilitySize
+        let who = conversation.latest.origin == "sent" ? (conversation.latest.to.first ?? conversation.latest.from) : conversation.latest.from
         HStack(alignment: .top, spacing: 12) {
-            ZStack(alignment: .topLeading) {
-                Avatar(address: conversation.latest.origin == "sent" ? (conversation.latest.to.first ?? conversation.latest.from) : conversation.latest.from)
-                Circle()
-                    .fill(conversation.unread ? Theme.unread : .clear)
-                    .frame(width: 10, height: 10)
-                    .offset(x: -2, y: -1)
-                    .accessibilityHidden(true)
-            }
+            Avatar(address: who, ink: ink)
             VStack(alignment: .leading, spacing: 4) {
                 if typeSize.isAccessibilitySize {
                     sender.lineLimit(2)
@@ -738,12 +831,12 @@ struct ConversationRow: View {
                     }
                 }
                 Text(conversation.subject)
-                    .font(.body.weight(conversation.unread ? .semibold : .regular))
-                    .foregroundStyle(conversation.unread ? Theme.bodyText : Theme.secondaryText)
+                    .font(LojoType.subject)
+                    .foregroundStyle(Theme.bodyText)
                     .lineLimit(MailReading.subjectLineLimit(accessibilitySize: reading))
                 if let snippet = latest.snippet.map(MailText.displaySnippet), !snippet.isEmpty {
                     Text(snippet)
-                        .font(.subheadline)
+                        .font(LojoType.preview)
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(MailReading.snippetLineLimit(accessibilitySize: reading))
                 }
@@ -768,12 +861,18 @@ struct ConversationRow: View {
     }
 
     private var sender: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
+            if conversation.unread {
+                Circle()
+                    .fill(Theme.accent)
+                    .frame(width: unreadDot, height: unreadDot)
+                    .accessibilityHidden(true)
+            }
             Text(conversation.participants(me: me))
-                .font(.body.weight(conversation.unread ? .semibold : .regular))
+                .font(LojoType.sender)
                 .foregroundStyle(Theme.bodyText)
             if conversation.count > 1 {
-                Text("\(conversation.count)").font(.caption).foregroundStyle(Theme.secondaryText).accessibilityLabel("\(conversation.count) messages")
+                Text("\(conversation.count)").font(LojoType.captionRegular).foregroundStyle(Theme.secondaryText).accessibilityLabel("\(conversation.count) messages")
             }
         }
     }
@@ -781,16 +880,16 @@ struct ConversationRow: View {
     @ViewBuilder
     private var markers: some View {
         if conversation.starred {
-            Image(systemName: "star.fill").font(.caption).foregroundStyle(Theme.star).accessibilityLabel("Starred")
+            Image(systemName: "star.fill").font(LojoType.caption).foregroundStyle(Theme.star).accessibilityLabel("Starred")
         }
         if conversation.hasAttachments {
-            Image(systemName: "paperclip").font(.caption).foregroundStyle(Theme.secondaryText).accessibilityLabel("Has attachments")
+            Image(systemName: "paperclip").font(LojoType.caption).foregroundStyle(Theme.secondaryText).accessibilityLabel("Has attachments")
         }
     }
 
     private var stamp: some View {
         Text(conversation.date?.mailListStamp ?? "")
-            .font(.caption.monospacedDigit())
+            .font(LojoType.captionRegular)
             .foregroundStyle(Theme.secondaryText)
     }
 

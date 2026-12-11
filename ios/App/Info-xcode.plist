@@ -75,6 +75,21 @@
 			</dict>
 		</dict>
 	</array>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Figtree-Regular.ttf</string>
+		<string>Figtree-Medium.ttf</string>
+		<string>Figtree-SemiBold.ttf</string>
+		<string>Figtree-Bold.ttf</string>
+		<string>Figtree-ExtraBold.ttf</string>
+		<string>BricolageGrotesque-ExtraBold.ttf</string>
+		<string>Fonts/Figtree-Regular.ttf</string>
+		<string>Fonts/Figtree-Medium.ttf</string>
+		<string>Fonts/Figtree-SemiBold.ttf</string>
+		<string>Fonts/Figtree-Bold.ttf</string>
+		<string>Fonts/Figtree-ExtraBold.ttf</string>
+		<string>Fonts/BricolageGrotesque-ExtraBold.ttf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
