@@ -87,9 +87,6 @@ struct Avatar: View {
         switch ink {
         case .accent: return Theme.accent
         case .secondary: return Theme.secondary
-        default:
-            let unknown: Never = ink
-            fatalError("Unhandled avatar ink \(String(describing: unknown))")
         }
     }
 
