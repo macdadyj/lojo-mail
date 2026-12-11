@@ -12,7 +12,6 @@ extension View {
         scrollContentBackground(.hidden)
             .background(LojoBackground())
             .font(LojoType.body)
-            .aboveDock()
     }
 
     /// Lifts content above the floating dock. A navigation stack does not pick up the dock's own inset.
