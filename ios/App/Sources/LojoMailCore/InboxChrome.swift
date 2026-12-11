@@ -27,6 +27,17 @@ public enum MailDock: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// Square hit target for every dock item, including Search.
+    public static let hitSize = 44.0
+
+    /// The magnifying glass draws smaller than the other symbols at the same point size.
+    public var iconPointSize: Double {
+        switch self {
+        case .home, .archive, .spark: 20
+        case .search: 24
+        }
+    }
+
     public var identifier: String { "nav.\(rawValue)" }
 }
 

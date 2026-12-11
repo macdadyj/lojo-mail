@@ -61,6 +61,7 @@ struct MailboxView: View {
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { folderMenu }
+                    ToolbarItem(placement: .topBarTrailing) { accountMark }
                     ToolbarItem(placement: .topBarTrailing) { moreMenu }
                     ToolbarItem(placement: .topBarTrailing) { filterButton }
                 }
@@ -238,22 +239,25 @@ struct MailboxView: View {
         }
     }
 
+    private var accountMark: some View {
+        let local = model.mailbox.split(separator: "@").first.map(String.init) ?? ""
+        return Avatar(address: Address(name: local.isEmpty ? nil : local, email: model.mailbox), spokenName: "Account")
+            .accessibilityIdentifier("mail.account")
+    }
+
     private func dayHeader(_ day: InboxSections.Day) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(day.weekday)
-                    .font(.system(.largeTitle, design: .serif))
-                    .foregroundStyle(Theme.bodyText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(day.stamp)
-                    .font(.subheadline.weight(.semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(Theme.secondaryText)
-            }
-            Spacer(minLength: 8)
-            Avatar(address: Address(name: "Lojo", email: model.mailbox))
+        VStack(alignment: .leading, spacing: 0) {
+            Text(day.weekday)
+                .font(.system(.largeTitle, design: .serif))
+                .foregroundStyle(Theme.bodyText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(day.stamp)
+                .font(.subheadline.weight(.semibold))
+                .tracking(1.2)
+                .foregroundStyle(Theme.secondaryText)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(day.weekday), \(day.stamp)")
         .accessibilityIdentifier("mail.day.\(day.id)")

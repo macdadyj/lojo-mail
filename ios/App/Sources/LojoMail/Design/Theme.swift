@@ -63,6 +63,8 @@ struct Chip: View {
 
 struct Avatar: View {
     var address: Address
+    /// Spoken only for the account mark. Row avatars stay silent; the row already names the sender.
+    var spokenName: String? = nil
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 38
 
     private var initials: String {
@@ -77,7 +79,8 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Theme.avatarColor(for: address.email).gradient, in: Circle())
-            .accessibilityHidden(true)
+            .accessibilityHidden(spokenName == nil)
+            .accessibilityLabel(spokenName ?? "")
     }
 }
 

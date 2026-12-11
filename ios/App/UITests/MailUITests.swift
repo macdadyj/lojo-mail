@@ -118,10 +118,22 @@ final class MailUITests: XCTestCase {
     func testTabsDoNotIncludeReview() {
         let app = launch()
         XCTAssertTrue(app.buttons["nav.home"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["nav.home"].label, "Home")
         XCTAssertTrue(app.buttons["nav.archive"].exists)
+        XCTAssertEqual(app.buttons["nav.archive"].label, "Archive")
         XCTAssertTrue(app.buttons["nav.search"].exists)
+        XCTAssertEqual(app.buttons["nav.search"].label, "Search")
         XCTAssertTrue(app.buttons["nav.spark"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["nav.pill"].firstMatch.exists)
+        XCTAssertEqual(app.buttons["nav.spark"].label, "Spark")
+        for identifier in ["nav.home", "nav.archive", "nav.search", "nav.spark"] {
+            let item = app.buttons[identifier]
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44, "\(identifier) hit target is \(item.frame.width)")
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44, "\(identifier) hit target is \(item.frame.height)")
+        }
+        let accounts = app.descendants(matching: .any).matching(identifier: "mail.account")
+        XCTAssertGreaterThan(accounts.count, 0, "The account avatar is missing from the header")
+        XCTAssertLessThanOrEqual(accounts.count, 2, "The account avatar is repeated with the days")
+        XCTAssertTrue(app.descendants(matching: .any)["nav.pill"].exists)
         XCTAssertEqual(app.tabBars.buttons.count, 0, "The full-width tab bar is gone")
         XCTAssertFalse(app.buttons["Review"].exists, "Review must not be a dock item")
         XCTAssertFalse(app.buttons["AI Rules"].exists, "Rules is not labeled AI")

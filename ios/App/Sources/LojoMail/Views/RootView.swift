@@ -155,16 +155,22 @@ struct RootView: View {
     private func dockButton(_ item: MailDock, action: @escaping () -> Void) -> some View {
         let selected = dockSelected(item)
         return Button(action: action) {
-            Image(systemName: item.systemImage)
-                .font(.body.weight(.semibold))
-                .frame(width: 46, height: 40)
-                .foregroundStyle(selected ? Theme.onAccent : Theme.bodyText)
-                .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear), in: Capsule())
+            dockIcon(item, selected: selected)
         }
         .buttonStyle(.plain)
+        .frame(width: MailDock.hitSize, height: MailDock.hitSize)
+        .contentShape(Rectangle())
         .accessibilityLabel(item.title)
         .accessibilityIdentifier(item.identifier)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func dockIcon(_ item: MailDock, selected: Bool) -> some View {
+        Image(systemName: item.systemImage)
+            .font(.system(size: item.iconPointSize, weight: .semibold))
+            .frame(width: MailDock.hitSize, height: MailDock.hitSize)
+            .foregroundStyle(selected ? Theme.onAccent : Theme.bodyText)
+            .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear), in: Circle())
     }
 
     private func dockSelected(_ item: MailDock) -> Bool {
@@ -200,11 +206,11 @@ struct RootView: View {
             }
             .accessibilityIdentifier(SparkMenu.settings.identifier)
         } label: {
-            Image(systemName: MailDock.spark.systemImage)
-                .font(.body.weight(.semibold))
-                .frame(width: 46, height: 40)
-                .foregroundStyle(Theme.bodyText)
+            dockIcon(.spark, selected: false)
         }
+        .buttonStyle(.plain)
+        .frame(width: MailDock.hitSize, height: MailDock.hitSize)
+        .contentShape(Rectangle())
         .accessibilityLabel(MailDock.spark.title)
         .accessibilityIdentifier(MailDock.spark.identifier)
     }
