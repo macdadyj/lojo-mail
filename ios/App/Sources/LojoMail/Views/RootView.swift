@@ -94,7 +94,7 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dockBar
         }
-        .environment(\.dockClearance, 120)
+        .environment(\.dockClearance, 188)
         .font(LojoType.body)
         .animation(Theme.spring, value: model.toast?.id)
         .environment(\.openReview, { showReview = true })
@@ -108,7 +108,7 @@ struct RootView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 3 : 6))
+                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
                     if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
                 }
             }
@@ -134,12 +134,16 @@ struct RootView: View {
             Theme.canvas
                 .ignoresSafeArea(edges: .bottom)
             LinearGradient(
-                colors: [Theme.canvas.opacity(0), Theme.canvas],
+                stops: [
+                    .init(color: Theme.canvas.opacity(0), location: 0),
+                    .init(color: Theme.canvas.opacity(0.92), location: 0.55),
+                    .init(color: Theme.canvas, location: 1),
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 40)
-            .offset(y: -40)
+            .frame(height: 64)
+            .offset(y: -64)
             ParticleField()
                 .frame(height: 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
