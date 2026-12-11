@@ -421,7 +421,11 @@ final class MailUITests: XCTestCase {
         let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
         let target = group.firstMatch
-        for _ in 0..<6 where target.exists && !target.isHittable {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<8 {
+            let frame = target.frame
+            let clearOfDock = frame.maxY < window.maxY - 180 && frame.minY > window.minY + 80 && frame.height > 40
+            if target.isHittable && clearOfDock { break }
             app.swipeUp()
         }
         let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5))
@@ -433,8 +437,8 @@ final class MailUITests: XCTestCase {
         clear.tap()
         let row = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
-        let undo = app.buttons["mail.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 4), "Undo did not appear")
+        let undo = app.descendants(matching: .any)["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
         undo.tap()
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
     }

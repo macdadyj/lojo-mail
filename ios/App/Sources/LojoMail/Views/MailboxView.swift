@@ -160,6 +160,7 @@ struct MailboxView: View {
         }
         .refreshable { await model.refresh(folder) }
         .aboveDock()
+        .safeAreaPadding(.bottom, 72)
         .background(LojoBackground())
         .overlay { overlay }
         .font(LojoType.body)
