@@ -489,7 +489,6 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 6))
         _ = waitForNextdoorBody(body, in: app, name: "nextdoor")
         XCTAssertTrue(app.staticTexts["Verified sender"].waitForExistence(timeout: 4))
-        let window = app.windows.firstMatch.frame
         XCTAssertLessThanOrEqual(body.frame.width, window.width + 2, "message overflows horizontally")
         let before = body.frame.minY
         let heading = app.staticTexts["Links in this message"]
