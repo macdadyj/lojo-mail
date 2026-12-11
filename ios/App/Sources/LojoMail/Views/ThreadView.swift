@@ -59,6 +59,7 @@ struct ThreadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !messages.isEmpty { actionBar }
         }
+        .aboveDock()
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $compose) { request in
@@ -139,7 +140,7 @@ struct ThreadView: View {
             .readableWidth()
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(Color(.systemGroupedBackground))
+        .background(LojoBackground())
     }
 
     @ViewBuilder
@@ -534,12 +535,12 @@ struct MessageCard<MessageMenu: View>: View {
             } else if let snippet = message.snippet.map(MailText.displaySnippet), !snippet.isEmpty {
                 Text(snippet)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondaryText)
                     .lineLimit(MailReading.snippetLineLimit(accessibilitySize: typeSize.isAccessibilitySize))
             }
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
         .confirmationDialog(
             pendingLink?.domain ?? "Open link?",

@@ -17,5 +17,8 @@ final class ListStatesTests: XCTestCase {
         XCTAssertTrue(ListStates.empty(.approval).message.contains("Approve and send"))
         XCTAssertFalse(ListStates.empty(.search).message.contains("AI"))
         XCTAssertEqual(ListStates.tryAgain, "Try again")
+        XCTAssertEqual(InboxAtmosphere.calmTitle(weekday: "Sunday"), "A still Sunday")
+        XCTAssertEqual(InboxAtmosphere.calmTitle(weekday: "  "), "A still day")
+        XCTAssertFalse(InboxAtmosphere.calmTitle(weekday: "Sunday").localizedCaseInsensitiveContains("slow"))
     }
 }

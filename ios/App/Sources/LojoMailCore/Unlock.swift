@@ -371,9 +371,11 @@ public enum AppBuild {
     }
 }
 
-/// Primary chrome. Review is the approval queue, not a tab — Jon already approves from Compose.
+/// Primary chrome. Review is the approval queue, not a dock item — Jon already approves from Compose.
+/// Rules and Settings live in the Spark menu so the dock can stay Home, Archive, Search, and Spark.
 public enum AppChrome {
-    public static let tabs = ["Mail", "Rules", "Settings"]
+    public static var tabs: [String] { MailDock.allCases.map(\.title) }
+    public static var sparkMenu: [String] { SparkMenu.allCases.map(\.title) }
     public static let reviewTitle = "Approval queue"
     public static let reviewExplanation = "Drafts from SI, assistants, mail rules, and your desktop client wait here. Nothing they write is sent until you open one and tap Approve and send. Your own saved drafts show up here too."
     public static let reviewMenuTitle = "Approval queue"

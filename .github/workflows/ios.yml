@@ -111,6 +111,7 @@ jobs:
         run: scripts/phone-ui-test.sh
 
       - name: Upload phone UI screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: phone-ui-screenshots

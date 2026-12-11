@@ -6,9 +6,13 @@ enum Theme {
     /// Teal that stays at least 4.5:1 on grouped cards in both schemes. See `MailPalette`.
     static let accentUIColor = adaptive(MailPalette.accent)
     static let accent = Color(uiColor: accentUIColor)
+    static let onAccent = Color(uiColor: adaptive(MailPalette.onAccent))
     static let bodyTextUIColor = adaptive(MailPalette.bodyText)
     static let bodyText = Color(uiColor: bodyTextUIColor)
     static let secondaryText = Color(uiColor: adaptive(MailPalette.secondaryText))
+    static let card = Color(uiColor: adaptive(MailPalette.card))
+    static let canvas = Color(uiColor: adaptive(MailPalette.canvas))
+    static let canvasDeep = Color(uiColor: adaptive(MailPalette.canvasDeep))
     static let unread = Color(uiColor: adaptive(MailPalette.unread))
     static let star = Color(uiColor: adaptive(MailPalette.star))
     static let danger = Color(uiColor: adaptive(MailPalette.danger))
@@ -28,7 +32,7 @@ enum Theme {
         }
     }
 
-    static let cardRadius: CGFloat = 18
+    static let cardRadius: CGFloat = 22
     static let spring = Animation.spring(duration: 0.34, bounce: 0.12)
 
     static func avatarColor(for email: String) -> Color {
@@ -59,6 +63,8 @@ struct Chip: View {
 
 struct Avatar: View {
     var address: Address
+    /// Spoken only for the account mark. Row avatars stay silent; the row already names the sender.
+    var spokenName: String? = nil
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 38
 
     private var initials: String {
@@ -73,7 +79,8 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Theme.avatarColor(for: address.email).gradient, in: Circle())
-            .accessibilityHidden(true)
+            .accessibilityHidden(spokenName == nil)
+            .accessibilityLabel(spokenName ?? "")
     }
 }
 
@@ -132,7 +139,7 @@ extension View {
     func lojoCard(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
     }
 }
@@ -147,7 +154,9 @@ struct ToastView: View {
             Text(toast.text).font(.subheadline.weight(.medium)).lineLimit(2)
             Spacer(minLength: 8)
             if toast.undo != nil {
-                Button("Undo", action: onUndo).font(.subheadline.weight(.bold))
+                Button("Undo", action: onUndo)
+                    .font(.subheadline.weight(.bold))
+                    .accessibilityIdentifier("mail.undo")
             }
         }
         .padding(.horizontal, 16)

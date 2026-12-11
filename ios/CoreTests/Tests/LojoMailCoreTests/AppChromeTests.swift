@@ -3,8 +3,20 @@ import XCTest
 
 final class AppChromeTests: XCTestCase {
     func testTabsDoNotIncludeReview() {
-        XCTAssertEqual(AppChrome.tabs, ["Mail", "Rules", "Settings"])
+        XCTAssertEqual(AppChrome.tabs, ["Home", "Archive", "Search", "Spark"])
+        XCTAssertEqual(AppChrome.tabs, MailDock.allCases.map(\.title))
+        XCTAssertEqual(AppChrome.sparkMenu, ["Filter with SI", "Rules", "Settings"])
+        XCTAssertEqual(AppChrome.sparkMenu, SparkMenu.allCases.map(\.title))
         XCTAssertFalse(AppChrome.tabs.contains("Review"))
+        XCTAssertFalse(AppChrome.sparkMenu.contains("Review"))
+        XCTAssertFalse(AppChrome.sparkMenu.joined(separator: " ").contains("AI"))
+        XCTAssertEqual(MailDock.hitSize, 44)
+        XCTAssertEqual(MailDock.home.iconPointSize, MailDock.archive.iconPointSize)
+        XCTAssertEqual(MailDock.home.iconPointSize, MailDock.spark.iconPointSize)
+        XCTAssertGreaterThan(MailDock.search.iconPointSize, MailDock.home.iconPointSize)
+        XCTAssertEqual(MailDock.home.identifier, "nav.home")
+        XCTAssertEqual(SparkMenu.rules.identifier, "nav.rules")
+        XCTAssertEqual(SparkMenu.settings.identifier, "nav.settings")
         XCTAssertEqual(AppChrome.reviewTitle, "Approval queue")
         XCTAssertTrue(AppChrome.reviewExplanation.contains("Approve and send"))
         XCTAssertTrue(AppChrome.reviewExplanation.contains("SI"))
