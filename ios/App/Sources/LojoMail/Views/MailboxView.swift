@@ -157,6 +157,7 @@ struct MailboxView: View {
             .padding(.bottom, 12)
         }
         .refreshable { await model.refresh(folder) }
+        .aboveDock()
         .background(LojoBackground())
         .overlay { overlay }
     }

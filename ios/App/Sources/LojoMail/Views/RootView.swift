@@ -94,6 +94,7 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dockBar
         }
+        .environment(\.dockClearance, 88)
         .animation(Theme.spring, value: model.toast?.id)
         .environment(\.openReview, { showReview = true })
     }

@@ -248,6 +248,7 @@ struct SettingsView: View {
                 }
             }
             .lojoScreen()
+            .aboveDock()
             .navigationTitle("Settings")
             .sheet(isPresented: $showKeySetup) { KeySetupView() }
             .sheet(item: $siFilter) { request in

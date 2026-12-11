@@ -13,6 +13,30 @@ extension View {
         scrollContentBackground(.hidden)
             .background(LojoBackground())
     }
+
+    /// Lifts content above the floating dock. A navigation stack does not pick up the dock's own inset.
+    func aboveDock() -> some View {
+        modifier(AboveDock())
+    }
+}
+
+private struct DockClearanceKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var dockClearance: CGFloat {
+        get { self[DockClearanceKey.self] }
+        set { self[DockClearanceKey.self] = newValue }
+    }
+}
+
+private struct AboveDock: ViewModifier {
+    @Environment(\.dockClearance) private var clearance
+
+    func body(content: Content) -> some View {
+        content.safeAreaPadding(.bottom, clearance)
+    }
 }
 
 /// Faint specks behind the dock. They drift until Reduce Motion is on, then they hold still.

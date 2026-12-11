@@ -59,6 +59,7 @@ struct ThreadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !messages.isEmpty { actionBar }
         }
+        .aboveDock()
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $compose) { request in

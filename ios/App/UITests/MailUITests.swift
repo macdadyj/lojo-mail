@@ -424,15 +424,10 @@ final class MailUITests: XCTestCase {
         for _ in 0..<6 where target.exists && !target.isHittable {
             app.swipeUp()
         }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
-        let clearId = "mail.group.clear.2026-10-15-ada-at-example-com"
-        var clear = app.buttons[clearId]
-        if !clear.waitForExistence(timeout: 2) {
-            target.swipeLeft()
-            clear = app.buttons[clearId]
-        }
+        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         shot(app, "swipe-clear")
         clear.tap()
@@ -479,12 +474,19 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
         let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
-        for _ in 0..<6 where !row.isHittable {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<8 {
+            let frame = row.frame
+            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
+            if row.isHittable && clearOfDock { break }
             app.swipeUp()
         }
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
-        XCTAssertTrue(body.waitForExistence(timeout: 8))
+        if !body.waitForExistence(timeout: 4) {
+            if row.exists { row.tap() }
+        }
+        XCTAssertTrue(body.waitForExistence(timeout: 6))
         _ = waitForNextdoorBody(body, in: app, name: "nextdoor")
         XCTAssertTrue(app.staticTexts["Verified sender"].waitForExistence(timeout: 4))
         let window = app.windows.firstMatch.frame
