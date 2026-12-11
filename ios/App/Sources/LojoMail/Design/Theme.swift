@@ -200,7 +200,9 @@ struct ToastView: View {
             if toast.undo != nil {
                 Button("Undo", action: onUndo)
                     .font(LojoType.subheadlineBold)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("mail.undo")
+                    .accessibilityLabel("Undo")
             }
         }
         .padding(.horizontal, 16)
