@@ -5,12 +5,12 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @State private var tab: Tab = .mail
+    @State private var pane: Pane = .mail
     @State private var locked = false
     @State private var obscured = false
     @State private var showReview = false
 
-    enum Tab: Hashable { case mail, rules, settings }
+    private enum Pane: Hashable { case mail, rules, settings }
 
     var body: some View {
         ZStack {
@@ -40,10 +40,10 @@ struct RootView: View {
             if model.appLockEnabled { locked = true; Task { await unlock() } }
             applyLaunchTab()
         }
-        .onChange(of: model.openThreadRequest) { _, id in if id != nil { tab = .mail } }
+        .onChange(of: model.openThreadRequest) { _, id in if id != nil { pane = .mail } }
         .onChange(of: model.openReviewRequest) { _, on in
             if on {
-                tab = .mail
+                pane = .mail
                 showReview = true
                 model.openReviewRequest = false
             }
@@ -80,48 +80,146 @@ struct RootView: View {
     }
 
     private var tabs: some View {
-        TabView(selection: $tab) {
-            MailboxView()
-                .tabItem { Label("Mail", systemImage: "envelope.fill") }
-                .tag(Tab.mail)
-                .accessibilityIdentifier("tab.mail")
-            RulesView()
-                .tabItem { Label("Rules", systemImage: "slider.horizontal.3") }
-                .tag(Tab.rules)
-                .accessibilityIdentifier("tab.rules")
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(Tab.settings)
-                .accessibilityIdentifier("tab.settings")
+        ZStack {
+            LojoBackground()
+            switch pane {
+            case .mail:
+                MailboxView()
+            case .rules:
+                RulesView()
+            case .settings:
+                SettingsView()
+            }
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            dockBar
+        }
+        .animation(Theme.spring, value: model.toast?.id)
+        .environment(\.openReview, { showReview = true })
+    }
+
+    private var dockBar: some View {
+        VStack(spacing: 8) {
             if let toast = model.toast {
                 ToastView(toast: toast) {
                     if let undo = toast.undo { Task { await model.perform(undo) } }
                 }
-                .padding(.bottom, 60)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: toast.id) {
                     try? await Task.sleep(for: .seconds(toast.undo == nil ? 3 : 6))
                     if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
                 }
             }
+            HStack(alignment: .center, spacing: 14) {
+                pill
+                Spacer(minLength: 0)
+                if pane == .mail {
+                    ComposeMarkButton { model.requestCompose() }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+            .background(alignment: .bottom) {
+                ParticleField()
+                    .frame(height: 120)
+                    .padding(.bottom, -12)
+            }
         }
-        .animation(Theme.spring, value: model.toast)
-        .environment(\.openReview, { showReview = true })
+    }
+
+    private var pill: some View {
+        HStack(spacing: 2) {
+            dockButton(.home) {
+                pane = .mail
+                model.requestDock(folder: .inbox)
+            }
+            dockButton(.archive) {
+                pane = .mail
+                model.requestDock(folder: .archive)
+            }
+            dockButton(.search) {
+                pane = .mail
+                model.requestDock(search: true)
+            }
+            sparkMenu
+        }
+        .padding(4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nav.pill")
+    }
+
+    private func dockButton(_ item: MailDock, action: @escaping () -> Void) -> some View {
+        let selected = dockSelected(item)
+        return Button(action: action) {
+            Image(systemName: item.systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 46, height: 40)
+                .foregroundStyle(selected ? Theme.onAccent : Theme.bodyText)
+                .background(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
+        .accessibilityIdentifier(item.identifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func dockSelected(_ item: MailDock) -> Bool {
+        switch item {
+        case .home:
+            pane == .mail && model.visibleFolder == .inbox
+        case .archive:
+            pane == .mail && model.visibleFolder == .archive
+        case .search, .spark:
+            false
+        }
+    }
+
+    private var sparkMenu: some View {
+        Menu {
+            Button {
+                pane = .mail
+                model.requestDock(filter: true)
+            } label: {
+                Label(SparkMenu.filter.title, systemImage: SiEntry.icon)
+            }
+            .accessibilityIdentifier(SparkMenu.filter.identifier)
+            Button {
+                pane = .rules
+            } label: {
+                Label(SparkMenu.rules.title, systemImage: "slider.horizontal.3")
+            }
+            .accessibilityIdentifier(SparkMenu.rules.identifier)
+            Button {
+                pane = .settings
+            } label: {
+                Label(SparkMenu.settings.title, systemImage: "gearshape")
+            }
+            .accessibilityIdentifier(SparkMenu.settings.identifier)
+        } label: {
+            Image(systemName: MailDock.spark.systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 46, height: 40)
+                .foregroundStyle(Theme.bodyText)
+        }
+        .accessibilityLabel(MailDock.spark.title)
+        .accessibilityIdentifier(MailDock.spark.identifier)
     }
 
     private func applyLaunchTab() {
         switch model.launch.screen {
         case .review, .draft:
-            tab = .mail
+            pane = .mail
             showReview = true
         case .rules:
-            tab = .rules
+            pane = .rules
         case .settings, .key:
-            tab = .settings
-        case .inbox, .thread, .attachment, .compose, .sendconfirm, .search, .folder, .signin, nil:
-            tab = .mail
+            pane = .settings
+        case .inbox, .thread, .attachment, .compose, .sendconfirm, .search, .folder, .signin, .empty, nil:
+            pane = .mail
         }
     }
 
@@ -151,17 +249,15 @@ private struct LockView: View {
     var locked: Bool
     var unlock: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 48
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Rectangle().fill(.ultraThickMaterial).ignoresSafeArea()
             VStack(spacing: 18) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: iconSize, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.accent)
-                    .symbolEffect(.bounce, value: locked)
+                lockIcon
                     .accessibilityHidden(true)
-                Text("LOJO Mail is locked").font(.title2.weight(.semibold))
+                Text("LOJO Mail is locked").font(.title2.weight(.semibold)).foregroundStyle(Theme.bodyText)
                 if locked {
                     Button(action: unlock) { Label("Unlock with Face ID", systemImage: "faceid") }
                         .buttonStyle(.borderedProminent)
@@ -170,5 +266,17 @@ private struct LockView: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var lockIcon: some View {
+        let icon = Image(systemName: "lock.fill")
+            .font(.system(size: iconSize, weight: .medium, design: .rounded))
+            .foregroundStyle(Theme.accent)
+        if reduceMotion {
+            icon
+        } else {
+            icon.symbolEffect(.bounce, value: locked)
+        }
     }
 }

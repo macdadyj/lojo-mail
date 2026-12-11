@@ -35,7 +35,8 @@ public struct PaletteColor: Equatable, Sendable {
     }
 }
 
-/// Text and icon colors that stay readable on the system grouped backgrounds in both schemes.
+/// LOJO ink and teal. Dark is a warm ink wash, not pure black and not a borrowed plum.
+/// Text and icons stay at WCAG AA on the card, the lighter canvas, and the deeper gradient stop.
 public enum MailPalette {
     public enum Scheme: String, Sendable, CaseIterable {
         case light, dark
@@ -51,67 +52,86 @@ public enum MailPalette {
     public static let bodyMinimum = 4.5
     public static let largeMinimum = 3.0
 
+    /// Lifted paper. Lighter than the canvas so a card reads as floating.
     public static func card(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0xFFFFFF)
-        case .dark: PaletteColor(hex: 0x1C1C1E)
+        case .light: PaletteColor(hex: 0xFFFCF6)
+        case .dark: PaletteColor(hex: 0x3C4642)
         }
     }
 
+    /// Lighter end of the wash. Text is checked here because it is the harder background.
     public static func canvas(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0xF2F2F7)
-        case .dark: PaletteColor(hex: 0x000000)
+        case .light: PaletteColor(hex: 0xF3EFE6)
+        case .dark: PaletteColor(hex: 0x2A3330)
         }
     }
 
-    /// Message body. Near-black on light cards, near-white on dark cards.
+    /// Deeper end of the wash, toward the bottom of the screen.
+    public static func canvasDeep(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor(hex: 0xE4DDD0)
+        case .dark: PaletteColor(hex: 0x17211F)
+        }
+    }
+
+    /// Message body. Ink on cream cards, warm white on ink cards.
     public static func bodyText(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x1C1C1E)
-        case .dark: PaletteColor(hex: 0xF5F5F7)
+        case .light: PaletteColor(hex: 0x1C1916)
+        case .dark: PaletteColor(hex: 0xF6F1E8)
         }
     }
 
     public static func secondaryText(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x3A3A3C)
-        case .dark: PaletteColor(hex: 0xC7C7CC)
+        case .light: PaletteColor(hex: 0x3E3832)
+        case .dark: PaletteColor(hex: 0xE2DAD0)
         }
     }
 
+    /// The mark's teal. Dark enough on cream, light enough on ink.
     public static func accent(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x056B75)
-        case .dark: PaletteColor(hex: 0x47C2C7)
+        case .light: PaletteColor(hex: 0x0B5A48)
+        case .dark: PaletteColor(hex: 0x7EEDD4)
+        }
+    }
+
+    /// Ink or white that sits on a filled accent control (the clear check, the compose mark).
+    public static func onAccent(_ scheme: Scheme) -> PaletteColor {
+        switch scheme {
+        case .light: PaletteColor.white
+        case .dark: PaletteColor(hex: 0x1C1916)
         }
     }
 
     public static func si(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x6B47B8)
-        case .dark: PaletteColor(hex: 0xC4B5FD)
+        case .light: PaletteColor(hex: 0x5B3A9E)
+        case .dark: PaletteColor(hex: 0xDDD0FF)
         }
     }
 
     public static func danger(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0xB42318)
-        case .dark: PaletteColor(hex: 0xFF8A80)
+        case .light: PaletteColor(hex: 0x9F1D14)
+        case .dark: PaletteColor(hex: 0xFFD0C6)
         }
     }
 
     public static func warning(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x8A4B08)
-        case .dark: PaletteColor(hex: 0xFFB340)
+        case .light: PaletteColor(hex: 0x7A3E06)
+        case .dark: PaletteColor(hex: 0xFFD28A)
         }
     }
 
     public static func success(_ scheme: Scheme) -> PaletteColor {
         switch scheme {
-        case .light: PaletteColor(hex: 0x0E6B32)
-        case .dark: PaletteColor(hex: 0x5CDB7A)
+        case .light: PaletteColor(hex: 0x0C5A2A)
+        case .dark: PaletteColor(hex: 0xA4F0B0)
         }
     }
 

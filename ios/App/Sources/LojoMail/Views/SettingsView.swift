@@ -247,6 +247,7 @@ struct SettingsView: View {
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
                 }
             }
+            .lojoScreen()
             .navigationTitle("Settings")
             .sheet(isPresented: $showKeySetup) { KeySetupView() }
             .sheet(item: $siFilter) { request in

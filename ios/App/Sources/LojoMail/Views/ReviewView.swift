@@ -40,6 +40,7 @@ struct ReviewView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .lojoScreen()
             .navigationTitle(AppChrome.reviewTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -198,6 +199,7 @@ struct RulesView: View {
                     }
                 }
             }
+            .lojoScreen()
             .navigationTitle("Rules")
             .refreshable { await model.refreshRules() }
             .overlay {

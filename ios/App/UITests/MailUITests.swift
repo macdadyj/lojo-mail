@@ -117,13 +117,21 @@ final class MailUITests: XCTestCase {
 
     func testTabsDoNotIncludeReview() {
         let app = launch()
-        XCTAssertTrue(app.tabBars.buttons["Mail"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.tabBars.buttons["Rules"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
-        XCTAssertFalse(app.tabBars.buttons["Review"].exists, "Review must not be a tab")
-        XCTAssertFalse(app.tabBars.buttons["AI Rules"].exists, "Rules is not labeled AI")
-        XCTAssertEqual(app.tabBars.buttons.count, 3)
+        XCTAssertTrue(app.buttons["nav.home"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["nav.archive"].exists)
+        XCTAssertTrue(app.buttons["nav.search"].exists)
+        XCTAssertTrue(app.buttons["nav.spark"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["nav.pill"].firstMatch.exists)
+        XCTAssertEqual(app.tabBars.buttons.count, 0, "The full-width tab bar is gone")
+        XCTAssertFalse(app.buttons["Review"].exists, "Review must not be a dock item")
+        XCTAssertFalse(app.buttons["AI Rules"].exists, "Rules is not labeled AI")
         shot(app, "after-inbox")
+        app.buttons["nav.spark"].tap()
+        XCTAssertTrue(app.buttons["nav.rules"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["nav.settings"].exists)
+        XCTAssertTrue(app.buttons["nav.filter"].exists)
+        XCTAssertFalse(app.buttons["Review"].exists)
+        XCTAssertFalse(app.buttons["AI Rules"].exists)
     }
 
     func testInboxFoldersSearchComposeAndApprovalQueue() {
@@ -159,7 +167,11 @@ final class MailUITests: XCTestCase {
         dismissCompose(app)
 
         app.swipeDown()
-        let search = app.searchFields.firstMatch
+        var search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 2) {
+            app.buttons["nav.search"].tap()
+            search = app.searchFields.firstMatch
+        }
         XCTAssertTrue(search.waitForExistence(timeout: 4), "Search field did not appear")
         search.tap()
         search.typeText("Gate")
@@ -278,8 +290,7 @@ final class MailUITests: XCTestCase {
 
     func testRulesAndSettingsWithoutEnablingTestModeOrRemovingTheKey() {
         let app = launch()
-        XCTAssertTrue(app.tabBars.buttons["Rules"].waitForExistence(timeout: 8))
-        app.tabBars.buttons["Rules"].tap()
+        openSpark(app, "nav.rules", "Rules")
         XCTAssertTrue(app.navigationBars["Rules"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["AI Rules"].exists)
         XCTAssertTrue(app.buttons["rules.kill-switch"].waitForExistence(timeout: 6))
@@ -288,7 +299,7 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Release kill switch"].waitForExistence(timeout: 4))
         shot(app, "after-rules")
 
-        app.tabBars.buttons["Settings"].tap()
+        openSpark(app, "nav.settings", "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["settings.approval-queue"].waitForExistence(timeout: 4))
         let loadKey = app.buttons["Load envelope key…"]
@@ -350,14 +361,70 @@ final class MailUITests: XCTestCase {
 
     func testAppearanceSettingOffersSystemLightAndDark() {
         let app = launch()
-        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 8))
-        app.tabBars.buttons["Settings"].tap()
+        openSpark(app, "nav.settings", "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 6))
         let picker = app.descendants(matching: .any)["settings.appearance"]
         XCTAssertTrue(picker.waitForExistence(timeout: 4), "Appearance control is missing from Settings")
         XCTAssertTrue(app.buttons["System"].exists)
         XCTAssertTrue(app.buttons["Light"].exists)
         XCTAssertTrue(app.buttons["Dark"].exists)
+        shot(app, "settings-appearance")
+        app.buttons["Dark"].tap()
+        app.buttons["Light"].tap()
+        app.buttons["System"].tap()
+        XCTAssertTrue(picker.exists, "Appearance disappeared after switching")
+    }
+
+    func testEmptyInboxIsCalm() {
+        let app = launch(extra: ["-LojoMailUITestScreen", "empty"])
+        let empty = app.descendants(matching: .any)["mail.empty"]
+        XCTAssertTrue(empty.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(empty.firstMatch.label.contains("A still "))
+        XCTAssertFalse(empty.firstMatch.label.localizedCaseInsensitiveContains("slow"))
+        shot(app, "inbox-empty")
+    }
+
+    func testDockSearchComposeAndGroupClearUndo() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["nav.home"].waitForExistence(timeout: 8))
+        app.buttons["nav.archive"].tap()
+        XCTAssertTrue(app.navigationBars["Archive"].waitForExistence(timeout: 4))
+        app.buttons["nav.home"].tap()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 4))
+
+        app.buttons["nav.search"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4), "Search did not open from the dock")
+        search.tap()
+        search.typeText("Gate")
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4))
+        dismissSearch(app)
+
+        let compose = app.buttons["mail.compose"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 4))
+        compose.tap()
+        XCTAssertTrue(app.navigationBars["New message"].waitForExistence(timeout: 6))
+        dismissCompose(app)
+
+        let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
+        XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
+        let target = group.firstMatch
+        for _ in 0..<6 where target.exists && !target.isHittable {
+            app.swipeUp()
+        }
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.45))
+        start.press(forDuration: 0.2, thenDragTo: end)
+        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
+        shot(app, "swipe-clear")
+        clear.tap()
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 4), "Undo did not appear")
+        undo.tap()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
     }
 
     func testHtmlMessageRendersInLightAndDark() {
@@ -639,15 +706,32 @@ final class MailUITests: XCTestCase {
     }
 
     private func dismissSearch(_ app: XCUIApplication) {
-        for _ in 0..<3 {
-            if app.buttons["mail.compose"].exists { return }
-            let cancel = app.buttons["Cancel"].firstMatch
-            if cancel.exists {
-                cancel.tap()
-                continue
-            }
+        let search = app.searchFields.firstMatch
+        guard search.exists else { return }
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 2), cancel.isHittable {
+            cancel.tap()
+            return
+        }
+        if app.buttons["nav.search"].exists {
             app.swipeDown()
         }
+    }
+
+    private func openSpark(_ app: XCUIApplication, _ identifier: String, _ label: String) {
+        let item = app.buttons[identifier]
+        if !item.exists {
+            let spark = app.buttons["nav.spark"]
+            XCTAssertTrue(spark.waitForExistence(timeout: 6), "Spark is missing from the dock")
+            spark.tap()
+        }
+        if item.waitForExistence(timeout: 4) {
+            item.tap()
+            return
+        }
+        let labeled = app.buttons[label]
+        XCTAssertTrue(labeled.waitForExistence(timeout: 3), "\(label) is missing from Spark")
+        labeled.tap()
     }
 
     private func composeButton(_ app: XCUIApplication) -> XCUIElement {

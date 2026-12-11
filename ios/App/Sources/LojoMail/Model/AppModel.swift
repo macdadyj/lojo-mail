@@ -76,6 +76,17 @@ final class AppModel {
     var online = true
     var toast: Toast?
     var openThreadRequest: String?
+    /// The dock asks the mailbox to change folder, open search, or open Filter with SI.
+    var dockFolder: Folder?
+    var dockSearch = false
+    var dockFilter = false
+    var dockToken = 0
+    /// Bumps when the floating compose button is tapped. The mailbox opens a new message.
+    var composeNonce = 0
+    /// The folder the mailbox is showing, so the dock can mark Home or Archive.
+    var visibleFolder: Folder = .inbox
+    /// Messages removed by an in-memory archive during UI tests, so Undo can put them back.
+    private var undoMailbox: [String: Message] = [:]
     /// Opens the approval queue (the old Review tab) from Mail or Settings.
     var openReviewRequest = false
     var lastBackgroundCheck: Date?
@@ -174,7 +185,9 @@ final class AppModel {
         session = UITestFixtures.session()
         mailbox = UITestFixtures.mailbox
         if let settings = try? UITestFixtures.settings() { serverSettings = settings }
-        if let inbox = try? UITestFixtures.inbox() {
+        if launch.screen == .empty {
+            folders[.inbox] = FolderState(messages: [], updatedAt: Date())
+        } else if let inbox = try? UITestFixtures.inbox() {
             folders[.inbox] = FolderState(messages: inbox, updatedAt: Date())
             for message in inbox {
                 bodies[message.id] = .opened(UITestFixtures.body(for: message))
@@ -860,9 +873,25 @@ final class AppModel {
         }
     }
 
+    func requestDock(folder: Folder? = nil, search: Bool = false, filter: Bool = false) {
+        dockFolder = folder
+        dockSearch = search
+        dockFilter = filter
+        dockToken &+= 1
+    }
+
+    func requestCompose() {
+        composeNonce &+= 1
+    }
+
     func archive(_ messages: [Message], from folder: Folder) async {
         let ids = Set(messages.map(\.id))
         remove(ids, from: folder)
+        if launch.uiTest {
+            for message in messages { undoMailbox[message.id] = message }
+            toast = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(Array(ids), folder))
+            return
+        }
         do {
             for message in messages { try await call { try await $0.archive(message.id) } }
             toast = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(Array(ids), folder))
@@ -930,6 +959,17 @@ final class AppModel {
             await refresh(.inbox)
             await refresh(.trash)
         case .moveBack(let ids, let folder):
+            if launch.uiTest {
+                var state = folders[folder] ?? FolderState()
+                for id in ids {
+                    if let message = undoMailbox.removeValue(forKey: id) {
+                        state.messages.append(message)
+                    }
+                }
+                state.updatedAt = state.updatedAt ?? Date()
+                folders[folder] = state
+                return
+            }
             for id in ids { try? await call { try await $0.move(id, to: folder) } }
             await refresh(folder)
         case .siChange(let changeId):

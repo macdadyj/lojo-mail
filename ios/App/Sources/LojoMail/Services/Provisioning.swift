@@ -36,7 +36,7 @@ enum Provisioning {
 /// (`sendconfirm` shows the confirmation, which still needs a tap).
 struct LaunchOptions {
     enum Screen: String {
-        case inbox, thread, attachment, compose, sendconfirm, review, draft, rules, settings, search, signin, key, folder
+        case inbox, thread, attachment, compose, sendconfirm, review, draft, rules, settings, search, signin, key, folder, empty
     }
 
     var screen: Screen?

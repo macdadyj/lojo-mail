@@ -56,15 +56,13 @@ struct MailboxView: View {
         NavigationStack(path: $path) {
             list
                 .navigationTitle(results == nil ? (labelFilter.map(SiLabels.title) ?? folder.title) : "Search")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(Theme.canvas, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { folderMenu }
                     ToolbarItem(placement: .topBarTrailing) { moreMenu }
                     ToolbarItem(placement: .topBarTrailing) { filterButton }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { compose = .new(to: nil) } label: { Image(systemName: "square.and.pencil") }
-                            .accessibilityLabel("New message")
-                            .accessibilityIdentifier("mail.compose")
-                    }
                 }
                 .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: MailSearch.prompt)
                 .onSubmit(of: .search) { Task { await runSearch() } }
@@ -98,6 +96,16 @@ struct MailboxView: View {
             path.append(ThreadRoute(threadId: id, folder: .inbox))
         }
         .task { await applyLaunch() }
+        .onAppear {
+            model.visibleFolder = folder
+            applyDock()
+        }
+        .onChange(of: folder) { _, value in model.visibleFolder = value }
+        .onChange(of: model.dockToken) { _, _ in applyDock() }
+        .onChange(of: model.composeNonce) { _, nonce in
+            guard nonce > 0 else { return }
+            compose = .new(to: nil)
+        }
         .shareAnchor(session: shareSession) { id in
             guard shareSession?.id == id else { return }
             let files = shareSession?.temporaryFiles ?? []
@@ -123,13 +131,40 @@ struct MailboxView: View {
         }
     }
 
+    private var canClearGroup: Bool {
+        results == nil && folder != .archive && folder != .trash
+    }
+
     @ViewBuilder
     private var list: some View {
-        List {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                notices
+                if let results {
+                    searchResults(results)
+                } else {
+                    if searchPresented {
+                        VStack(alignment: .leading, spacing: 8) {
+                            suggestions
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    daySections(visible, showFolder: false)
+                }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+        }
+        .refreshable { await model.refresh(folder) }
+        .background(LojoBackground())
+        .overlay { overlay }
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        VStack(spacing: 8) {
             if !model.online {
                 Banner(text: offlineText, systemImage: "wifi.slash", tint: Theme.warning)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             if model.sendTestMode {
                 Button { model.sendTestMode = false } label: {
@@ -137,31 +172,23 @@ struct MailboxView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("testmode.off")
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             if model.keyMismatch {
                 Button { showKeySetup = true } label: {
                     Banner(text: "The key on this iPhone doesn't match this mailbox, so mail won't open. Tap to replace it.", systemImage: "exclamationmark.lock.fill", tint: Theme.danger)
                 }
                 .buttonStyle(.plain)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             } else if model.key == nil && model.keyReadUnavailable {
                 Button { model.restoreAfterForeground() } label: {
                     Banner(text: "Your envelope key is still in the Keychain. Unlock this iPhone and tap to try again.", systemImage: "lock.fill", tint: Theme.warning)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("unlock.retry-keychain")
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             } else if model.key == nil {
                 Button { showKeySetup = true } label: {
                     Banner(text: "Bodies are sealed. Tap to load your envelope key.", systemImage: "key.fill", tint: Theme.accent)
                 }
                 .buttonStyle(.plain)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             if folder == .inbox, model.reviewCount > 0, results == nil {
                 Button {
@@ -175,54 +202,92 @@ struct MailboxView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("mail.approval-queue.banner")
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 2, trailing: 16))
             }
             if folder == .trash, !visible.isEmpty {
-                Text("Mail in Trash is kept \(model.rules?.rules.trashRetentionDays ?? 30) days, then purged. Swipe to restore.")
+                Text("Mail in Trash is kept \(model.rules?.rules.trashRetentionDays ?? 30) days, then purged. Open a message to restore it.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .listRowSeparator(.hidden)
-            }
-            if let results {
-                searchResults(results)
-            } else {
-                if searchPresented {
-                    suggestions
-                }
-                ForEach(visible) { conversation in
-                    HStack(spacing: 8) {
-                        if selecting {
-                            Button {
-                                if selectedThreads.contains(conversation.id) { selectedThreads.remove(conversation.id) } else { selectedThreads.insert(conversation.id) }
-                            } label: {
-                                Image(systemName: selectedThreads.contains(conversation.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(Theme.accent)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(selectedThreads.contains(conversation.id) ? "Deselect" : "Select")
-                        }
-                        NavigationLink(value: ThreadRoute(threadId: conversation.id, folder: folder)) {
-                            ConversationRow(
-                                conversation: conversation,
-                                me: model.mailbox,
-                                voiceOver: folder == .inbox ? inboxVoiceOver(conversation) : nil,
-                                onShare: { startListShare(conversation) }
-                            )
-                        }
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) { leadingActions(conversation) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: folder != .trash) { trailingActions(conversation) }
-                    .contextMenu { contextActions(conversation) }
-                    .listRowBackground(Color(.secondarySystemGroupedBackground))
-                }
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .listStyle(.plain)
-        .listRowSpacing(CGFloat(MailReading.listRowSpacing))
-        .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
-        .overlay { overlay }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private func daySections(_ conversations: [Conversation], showFolder: Bool) -> some View {
+        let sections = InboxSections.days(from: conversations, me: model.mailbox)
+        ForEach(sections) { day in
+            VStack(alignment: .leading, spacing: 12) {
+                dayHeader(day)
+                ForEach(day.groups) { group in
+                    GroupClear(enabled: canClearGroup, clearIdentifier: group.clearID) {
+                        VStack(spacing: 10) {
+                            ForEach(group.conversations) { conversation in
+                                conversationCard(conversation, showFolder: showFolder)
+                            }
+                        }
+                    } onClear: {
+                        let messages = group.messages
+                        Task { await model.archive(messages, from: folder) }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier(group.containerID)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func dayHeader(_ day: InboxSections.Day) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(day.weekday)
+                    .font(.system(.largeTitle, design: .serif))
+                    .foregroundStyle(Theme.bodyText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(day.stamp)
+                    .font(.subheadline.weight(.semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Spacer(minLength: 8)
+            Avatar(address: Address(name: "Lojo", email: model.mailbox))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(day.weekday), \(day.stamp)")
+        .accessibilityIdentifier("mail.day.\(day.id)")
+    }
+
+    private func conversationCard(_ conversation: Conversation, showFolder: Bool) -> some View {
+        let routeFolder = showFolder ? (conversation.latest.folderValue ?? folder) : folder
+        return HStack(spacing: 8) {
+            if selecting {
+                Button {
+                    if selectedThreads.contains(conversation.id) { selectedThreads.remove(conversation.id) } else { selectedThreads.insert(conversation.id) }
+                } label: {
+                    Image(systemName: selectedThreads.contains(conversation.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(selectedThreads.contains(conversation.id) ? "Deselect" : "Select")
+            }
+            NavigationLink(value: ThreadRoute(threadId: conversation.id, folder: routeFolder)) {
+                ConversationRow(
+                    conversation: conversation,
+                    me: model.mailbox,
+                    showFolder: showFolder,
+                    voiceOver: folder == .inbox ? inboxVoiceOver(conversation) : nil,
+                    onShare: { startListShare(conversation) }
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+        .contextMenu { contextActions(conversation) }
     }
 
     @ViewBuilder
@@ -256,7 +321,8 @@ struct MailboxView: View {
             } else if state.updatedAt != nil {
                 if folder == .inbox {
                     let notice = ListStates.empty(.inbox, mailbox: model.mailbox)
-                    StateView(title: notice.title, systemImage: folder.systemImage, message: notice.message)
+                    let weekday = Date.now.formatted(.dateTime.weekday(.wide))
+                    StillInbox(title: InboxAtmosphere.calmTitle(weekday: weekday), message: notice.message)
                 } else {
                     StateView(title: emptyTitle, systemImage: folder.systemImage, message: emptyMessage)
                 }
@@ -269,19 +335,13 @@ struct MailboxView: View {
 
     @ViewBuilder
     private func searchResults(_ messages: [Message]) -> some View {
-        Section {
-            ForEach(Conversation.group(messages)) { conversation in
-                NavigationLink(value: ThreadRoute(threadId: conversation.id, folder: conversation.latest.folderValue ?? .inbox)) {
-                    ConversationRow(conversation: conversation, me: model.mailbox, showFolder: true, onShare: { startListShare(conversation) })
-                }
-                .contextMenu { listShareButton(conversation) }
-                .listRowBackground(Color(.secondarySystemGroupedBackground))
-            }
-        } header: {
+        VStack(alignment: .leading, spacing: 12) {
             Text(MailSearch.resultsTitle(count: messages.count))
-                .font(.caption)
-                .textCase(nil)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.horizontal, 20)
                 .accessibilityAddTraits(.isHeader)
+            daySections(Conversation.group(messages), showFolder: true)
         }
     }
 
@@ -538,7 +598,7 @@ struct MailboxView: View {
 
     private var emptyTitle: String {
         switch folder {
-        case .inbox: "Inbox zero"
+        case .inbox: InboxAtmosphere.calmTitle(weekday: Date.now.formatted(.dateTime.weekday(.wide)))
         case .trash: "Trash is empty"
         case .spam: "No junk"
         default: "Nothing in \(folder.title)"
@@ -591,6 +651,28 @@ struct MailboxView: View {
             }
         default:
             break
+        }
+    }
+
+    private func applyDock() {
+        if let requested = model.dockFolder {
+            results = nil
+            labelFilter = nil
+            query = ""
+            searchError = nil
+            searchPresented = false
+            folder = requested
+            model.dockFolder = nil
+        }
+        if model.dockSearch {
+            results = nil
+            searchError = nil
+            searchPresented = true
+            model.dockSearch = false
+        }
+        if model.dockFilter {
+            model.dockFilter = false
+            openFilter(selectedOnly: false)
         }
     }
 }
@@ -651,12 +733,12 @@ struct ConversationRow: View {
                 }
                 Text(conversation.subject)
                     .font(.body.weight(conversation.unread ? .semibold : .regular))
-                    .foregroundStyle(conversation.unread ? .primary : .secondary)
+                    .foregroundStyle(conversation.unread ? Theme.bodyText : Theme.secondaryText)
                     .lineLimit(MailReading.subjectLineLimit(accessibilitySize: reading))
                 if let snippet = latest.snippet.map(MailText.displaySnippet), !snippet.isEmpty {
                     Text(snippet)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(MailReading.snippetLineLimit(accessibilitySize: reading))
                 }
                 chips
@@ -683,8 +765,9 @@ struct ConversationRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(conversation.participants(me: me))
                 .font(.body.weight(conversation.unread ? .semibold : .regular))
+                .foregroundStyle(Theme.bodyText)
             if conversation.count > 1 {
-                Text("\(conversation.count)").font(.caption).foregroundStyle(.secondary).accessibilityLabel("\(conversation.count) messages")
+                Text("\(conversation.count)").font(.caption).foregroundStyle(Theme.secondaryText).accessibilityLabel("\(conversation.count) messages")
             }
         }
     }
@@ -695,14 +778,14 @@ struct ConversationRow: View {
             Image(systemName: "star.fill").font(.caption).foregroundStyle(Theme.star).accessibilityLabel("Starred")
         }
         if conversation.hasAttachments {
-            Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Has attachments")
+            Image(systemName: "paperclip").font(.caption).foregroundStyle(Theme.secondaryText).accessibilityLabel("Has attachments")
         }
     }
 
     private var stamp: some View {
         Text(conversation.date?.mailListStamp ?? "")
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondaryText)
     }
 
     @ViewBuilder

@@ -123,6 +123,7 @@ struct SignInView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .background(LojoBackground())
         .onAppear {
             serverText = model.apiBase.absoluteString
             if account.isEmpty { account = model.mailbox }

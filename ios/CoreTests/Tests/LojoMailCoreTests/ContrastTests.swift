@@ -33,10 +33,12 @@ final class ContrastTests: XCTestCase {
         for scheme in MailPalette.Scheme.allCases {
             let card = MailPalette.card(scheme)
             let canvas = MailPalette.canvas(scheme)
+            let deep = MailPalette.canvasDeep(scheme)
             for (name, token) in text {
                 let color = token(scheme)
                 assertRatio(color, card, minimum: 4.5, "\(name) on card \(scheme.rawValue)")
                 assertRatio(color, canvas, minimum: 4.5, "\(name) on canvas \(scheme.rawValue)")
+                assertRatio(color, deep, minimum: 4.5, "\(name) on deep \(scheme.rawValue)")
                 let chip = MailPalette.blend(color, opacity: MailPalette.chipOpacity, on: card)
                 assertRatio(color, chip, minimum: 4.5, "\(name) chip \(scheme.rawValue)")
                 let banner = MailPalette.blend(color, opacity: MailPalette.bannerOpacity, on: card)
@@ -51,7 +53,9 @@ final class ContrastTests: XCTestCase {
                 let color = token(scheme)
                 assertRatio(color, card, minimum: 3, "\(name) on card \(scheme.rawValue)")
                 assertRatio(color, canvas, minimum: 3, "\(name) on canvas \(scheme.rawValue)")
+                assertRatio(color, deep, minimum: 3, "\(name) on deep \(scheme.rawValue)")
             }
+            assertRatio(MailPalette.onAccent(scheme), MailPalette.accent(scheme), minimum: 4.5, "mark on accent \(scheme.rawValue)")
             assertRatio(MailPalette.onDangerFill, MailPalette.dangerFill(scheme), minimum: 4.5, "white on danger fill \(scheme.rawValue)")
             assertRatio(MailPalette.onDangerFill, MailPalette.successFill(scheme), minimum: 4.5, "white on success fill \(scheme.rawValue)")
             for avatar in MailPalette.avatars {
