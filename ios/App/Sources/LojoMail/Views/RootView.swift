@@ -9,6 +9,8 @@ struct RootView: View {
     @State private var locked = false
     @State private var obscured = false
     @State private var showReview = false
+    /// Copied from the model so the notice updates even when the dock’s animation drops the model write.
+    @State private var shownToast: Toast?
 
     private enum Pane: Hashable { case mail, rules, settings }
 
@@ -64,6 +66,24 @@ struct RootView: View {
         } message: {
             Text(model.keyImportError ?? "")
         }
+        .onChange(of: model.toast?.id, initial: true) { _, _ in
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { shownToast = model.toast }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = shownToast {
+                ToastView(toast: toast) {
+                    if let undo = toast.undo { Task { await model.perform(undo) } }
+                }
+                .padding(.bottom, 112)
+                .transaction { $0.disablesAnimations = true }
+                .task(id: toast.id) {
+                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
+                    if model.toast?.id == toast.id { model.toast = nil }
+                }
+            }
+        }
     }
 
     private var incomingKeyTitle: String {
@@ -94,28 +114,9 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dockBar
         }
-        .overlay(alignment: .bottom) {
-            archiveToast
-        }
         .environment(\.dockClearance, 88)
         .font(LojoType.body)
         .environment(\.openReview, { showReview = true })
-    }
-
-    /// Drawn above the dock so the archive notice stays on screen.
-    @ViewBuilder
-    private var archiveToast: some View {
-        if let toast = model.toast {
-            ToastView(toast: toast) {
-                if let undo = toast.undo { Task { await model.perform(undo) } }
-            }
-            .padding(.bottom, 118)
-            .transition(.identity)
-            .task(id: toast.id) {
-                try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
-                if model.toast?.id == toast.id { model.toast = nil }
-            }
-        }
     }
 
     private var dockBar: some View {

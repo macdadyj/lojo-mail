@@ -422,11 +422,11 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
         let target = group.firstMatch
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
+        for _ in 0..<10 {
             let frame = target.frame
-            let clearOfDock = frame.maxY < window.maxY - 180 && frame.minY > window.minY + 80 && frame.height > 40
-            if target.isHittable && clearOfDock { break }
-            app.swipeUp()
+            let inUpperHalf = frame.minY > window.minY + 90 && frame.maxY < window.midY && frame.height > 40
+            if target.isHittable && inUpperHalf { break }
+            if frame.minY < window.minY + 90 { app.swipeDown() } else { app.swipeUp() }
         }
         let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5))
         let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5))

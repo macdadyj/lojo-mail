@@ -234,6 +234,11 @@ struct MailboxView: View {
                         }
                     } onClear: {
                         let messages = group.messages
+                        model.toast = Toast(
+                            text: messages.count == 1 ? "Archived" : "Archived \(messages.count)",
+                            systemImage: "archivebox.fill",
+                            undo: .moveBack(messages.map(\.id), folder)
+                        )
                         Task { await model.archive(messages, from: folder) }
                     }
                     .accessibilityElement(children: .contain)
