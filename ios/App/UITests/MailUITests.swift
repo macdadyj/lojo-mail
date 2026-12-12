@@ -710,7 +710,23 @@ final class MailUITests: XCTestCase {
         let undo = app.buttons["mail.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
         undo.tap()
-        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
+        let restored = matching(app, "mail.row.thr_uitest_gate")
+        let back = restored.waitForExistence(timeout: 2) || findRestoredGate(app)
+        XCTAssertTrue(back, "Undo did not bring the conversation back")
+    }
+
+    /// A long clear swipe can leave the restored card off the screen. Look for it, both ways.
+    private func findRestoredGate(_ app: XCUIApplication) -> Bool {
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        for _ in 0..<4 {
+            if row.exists { return true }
+            app.swipeDown()
+        }
+        for _ in 0..<6 {
+            if row.exists { return true }
+            app.swipeUp()
+        }
+        return row.waitForExistence(timeout: 2)
     }
 
     private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {

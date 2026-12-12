@@ -225,11 +225,17 @@ private struct GroupPanHost: UIViewRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = gesture.velocity(in: gesture.view)
+            guard velocity.x < -50, abs(velocity.x) > abs(velocity.y) else { return false }
             return startedHere(gesture)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            true
+            false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
         }
     }
 
