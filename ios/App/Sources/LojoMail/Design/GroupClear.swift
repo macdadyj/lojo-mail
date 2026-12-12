@@ -49,26 +49,29 @@ struct GroupClear<Content: View>: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) { drag = traveled }
         }, onEnd: { traveled in
-            drag = 0
-            guard enabled else {
-                settle(0)
-                return
-            }
-            if traveled >= travel {
-                settle(travel)
-                commit()
-            } else if traveled > 28 {
-                settle(travel)
-            } else if resting > 28 {
-                settle(resting)
-            } else {
-                settle(0)
-            }
+            guard traveled > 28 else { return }
+            finish(traveled)
         }))
         .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
             guard enabled else { return }
             commit()
         }
+        .highPriorityGesture(clearDrag)
+    }
+
+    /// A drag that starts on the message. The list’s pan does not see those touches.
+    private var clearDrag: some Gesture {
+        DragGesture(minimumDistance: 18, coordinateSpace: .local)
+            .onChanged { value in
+                guard enabled, abs(value.translation.width) > abs(value.translation.height) else { return }
+                let traveled = min(max(-value.translation.width, 0), travel)
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { drag = traveled }
+            }
+            .onEnded { value in
+                finish(max(-value.translation.width, 0))
+            }
     }
 
     private var clearButton: some View {
@@ -87,6 +90,24 @@ struct GroupClear<Content: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityHidden(true)
+    }
+
+    private func finish(_ traveled: CGFloat) {
+        drag = 0
+        guard enabled else {
+            settle(0)
+            return
+        }
+        if traveled >= travel {
+            settle(travel)
+            commit()
+        } else if traveled > 28 {
+            settle(travel)
+        } else if resting > 28 {
+            settle(resting)
+        } else {
+            settle(0)
+        }
     }
 
     private func settle(_ next: CGFloat) {
