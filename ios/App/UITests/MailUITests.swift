@@ -694,9 +694,14 @@ final class MailUITests: XCTestCase {
     }
 
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
-        let target = placeAdaGroup(app)
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -160, dy: 0)))
+        _ = placeAdaGroup(app)
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Ada's message is not on screen")
+        if row.frame.midY > app.windows.firstMatch.frame.maxY - 180 {
+            app.swipeUp()
+        }
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -200, dy: 0)))
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))
