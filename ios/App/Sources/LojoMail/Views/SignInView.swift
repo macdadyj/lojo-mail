@@ -138,7 +138,7 @@ struct SignInView: View {
                 .padding(.top, 48)
                 .symbolEffect(.pulse, options: .nonRepeating)
                 .accessibilityHidden(true)
-            Text("LOJO Mail").font(.largeTitle.weight(.bold))
+            Text("LOJO Mail").font(LojoType.greeting)
             Text(model.mailbox).font(.subheadline).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(SetupCopy.steps.enumerated()), id: \.offset) { index, step in

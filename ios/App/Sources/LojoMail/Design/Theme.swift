@@ -3,16 +3,22 @@ import SwiftUI
 import UIKit
 
 enum Theme {
-    /// Teal that stays at least 4.5:1 on grouped cards in both schemes. See `MailPalette`.
+    /// Adobe red-orange. See `MailPalette`.
     static let accentUIColor = adaptive(MailPalette.accent)
     static let accent = Color(uiColor: accentUIColor)
     static let onAccent = Color(uiColor: adaptive(MailPalette.onAccent))
+    static let secondary = Color(uiColor: adaptive(MailPalette.secondary))
+    static let onSecondary = Color(uiColor: adaptive(MailPalette.onSecondary))
     static let bodyTextUIColor = adaptive(MailPalette.bodyText)
     static let bodyText = Color(uiColor: bodyTextUIColor)
     static let secondaryText = Color(uiColor: adaptive(MailPalette.secondaryText))
     static let card = Color(uiColor: adaptive(MailPalette.card))
     static let canvas = Color(uiColor: adaptive(MailPalette.canvas))
     static let canvasDeep = Color(uiColor: adaptive(MailPalette.canvasDeep))
+    static let line = Color(uiColor: adaptive(MailPalette.line))
+    static let dock = Color(uiColor: adaptive(MailPalette.dock))
+    static let avatarChip = Color(uiColor: adaptive(MailPalette.avatarChip))
+    static let tileShadow = Color(uiColor: adaptive(MailPalette.shadow))
     static let unread = Color(uiColor: adaptive(MailPalette.unread))
     static let star = Color(uiColor: adaptive(MailPalette.star))
     static let danger = Color(uiColor: adaptive(MailPalette.danger))
@@ -24,6 +30,10 @@ enum Theme {
     static let si = Color(uiColor: adaptive(MailPalette.si))
     static let ai = si
 
+    static func palette(_ color: @escaping (MailPalette.Scheme) -> PaletteColor) -> UIColor {
+        adaptive(color)
+    }
+
     private static func adaptive(_ color: @escaping (MailPalette.Scheme) -> PaletteColor) -> UIColor {
         UIColor { traits in
             let scheme: MailPalette.Scheme = traits.userInterfaceStyle == .dark ? .dark : .light
@@ -32,14 +42,10 @@ enum Theme {
         }
     }
 
-    static let cardRadius: CGFloat = 22
+    static let cardRadius: CGFloat = 24
+    static let avatarSide: CGFloat = 44
+    static let avatarCorner: CGFloat = 15
     static let spring = Animation.spring(duration: 0.34, bounce: 0.12)
-
-    static func avatarColor(for email: String) -> Color {
-        let palette: [Color] = MailPalette.avatars.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
-        let sum = email.lowercased().unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[sum % palette.count]
-    }
 }
 
 struct Chip: View {
@@ -52,7 +58,7 @@ struct Chip: View {
             if let systemImage { Image(systemName: systemImage).imageScale(.small) }
             Text(text)
         }
-        .font(.caption2.weight(.semibold))
+        .font(LojoType.caption2)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .foregroundStyle(tint)
@@ -65,7 +71,10 @@ struct Avatar: View {
     var address: Address
     /// Spoken only for the account mark. Row avatars stay silent; the row already names the sender.
     var spokenName: String? = nil
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 38
+    /// The account mark is a round accent disc. Message tiles use the plaster chip.
+    var account: Bool = false
+    var ink: AvatarInk = .accent
+    @ScaledMetric(relativeTo: .headline) private var size: CGFloat = Theme.avatarSide
 
     private var initials: String {
         let source = address.name?.nonEmptyTrimmed ?? address.email
@@ -73,14 +82,34 @@ struct Avatar: View {
         return parts.compactMap(\.first).map { String($0).uppercased() }.joined()
     }
 
+    private var inkColor: Color {
+        if account { return Theme.onAccent }
+        switch ink {
+        case .accent: return Theme.accent
+        case .secondary: return Theme.secondary
+        }
+    }
+
     var body: some View {
         Text(initials.isEmpty ? "?" : initials)
-            .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
+            .font(LojoType.initials)
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
+            .foregroundStyle(inkColor)
             .frame(width: size, height: size)
-            .background(Theme.avatarColor(for: address.email).gradient, in: Circle())
+            .background { mark }
             .accessibilityHidden(spokenName == nil)
             .accessibilityLabel(spokenName ?? "")
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if account {
+            Circle().fill(Theme.accent)
+        } else {
+            RoundedRectangle(cornerRadius: size * (Theme.avatarCorner / Theme.avatarSide), style: .continuous)
+                .fill(Theme.avatarChip)
+        }
     }
 }
 
@@ -139,8 +168,23 @@ extension View {
     func lojoCard(padding: CGFloat = 16) -> some View {
         self
             .padding(padding)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
+            .lojoTile()
+    }
+
+    func lojoTile() -> some View {
+        modifier(LojoTile())
+    }
+}
+
+private struct LojoTile: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+        content
+            .background(Theme.card, in: shape)
+            .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
+            .shadow(color: Theme.tileShadow.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 16, y: 7)
     }
 }
 
@@ -151,11 +195,12 @@ struct ToastView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: toast.systemImage)
-            Text(toast.text).font(.subheadline.weight(.medium)).lineLimit(2)
+            Text(toast.text).font(LojoType.subheadlineMedium).lineLimit(2)
             Spacer(minLength: 8)
             if toast.undo != nil {
                 Button("Undo", action: onUndo)
                     .font(.subheadline.weight(.bold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("mail.undo")
             }
         }
@@ -164,7 +209,6 @@ struct ToastView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
         .padding(.horizontal)
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -195,7 +239,7 @@ struct Banner: View {
 
     var body: some View {
         Label(text, systemImage: systemImage)
-            .font(.footnote.weight(.medium))
+            .font(LojoType.footnote)
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)

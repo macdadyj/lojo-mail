@@ -27,32 +27,30 @@ struct GroupClear<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
+            content()
+                .offset(x: -shift)
+                .allowsHitTesting(shift < 36)
             clearButton
                 .padding(.trailing, 4)
                 .opacity(shift > 8 ? 1 : 0)
                 .allowsHitTesting(enabled && shift > 36)
                 .accessibilityHidden(!enabled || shift < 36)
-            content()
-                .offset(x: -shift)
+                .zIndex(1)
         }
-        .background(GroupPanHost(onChange: { traveled in
+        .overlay(alignment: .trailing) {
+            if enabled, shift > 36 {
+                ClearHitButton(identifier: clearIdentifier, action: commit)
+                    .frame(width: 76, height: 76)
+                    .padding(.trailing, 4)
+            }
+        }
+        .background(GroupPanHost(checkIsShown: shift > 36, onChange: { traveled in
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { drag = traveled }
         }, onEnd: { traveled in
-            drag = 0
-            guard enabled else {
-                settle(0)
-                return
-            }
-            if traveled >= travel {
-                settle(travel)
-                commit()
-            } else if traveled > 28 {
-                settle(travel)
-            } else {
-                settle(0)
-            }
+            guard traveled > 28 else { return }
+            finish(traveled)
         }))
         .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
             guard enabled else { return }
@@ -75,9 +73,21 @@ struct GroupClear<Content: View>: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(InboxGestures.clearGroup)
-        .accessibilityIdentifier(clearIdentifier)
-        .accessibilityHint("Archives every conversation in this group")
+        .accessibilityHidden(true)
+    }
+
+    private func finish(_ traveled: CGFloat) {
+        drag = 0
+        guard enabled else {
+            settle(0)
+            return
+        }
+        if traveled >= travel {
+            settle(travel)
+            commit()
+        } else if traveled > 28 {
+            settle(travel)
+        }
     }
 
     private func settle(_ next: CGFloat) {
@@ -96,9 +106,48 @@ struct GroupClear<Content: View>: View {
     }
 }
 
+/// The visible check is drawn in SwiftUI. This control sits on top of it so a tap
+/// archives the group instead of falling through to the message.
+private struct ClearHitButton: UIViewRepresentable {
+    var identifier: String
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = InboxGestures.clearGroup
+        button.accessibilityHint = "Archives every conversation in this group"
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = InboxGestures.clearGroup
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func tapped() {
+            action()
+        }
+    }
+}
+
 /// A pan on the group’s own view, so a simulator drag reaches the clear gesture
 /// even while the list can still scroll.
 private struct GroupPanHost: UIViewRepresentable {
+    var checkIsShown: Bool
     var onChange: (CGFloat) -> Void
     var onEnd: (CGFloat) -> Void
 
@@ -114,6 +163,7 @@ private struct GroupPanHost: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AnchorView, context: Context) {
+        context.coordinator.checkIsShown = checkIsShown
         context.coordinator.onChange = onChange
         context.coordinator.onEnd = onEnd
         view.coordinator = context.coordinator
@@ -121,11 +171,13 @@ private struct GroupPanHost: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var checkIsShown = false
         var onChange: (CGFloat) -> Void
         var onEnd: (CGFloat) -> Void
         weak var anchor: AnchorView?
         let pan = UIPanGestureRecognizer()
         private var armed = false
+        private var peak: CGFloat = 0
 
         init(onChange: @escaping (CGFloat) -> Void, onEnd: @escaping (CGFloat) -> Void) {
             self.onChange = onChange
@@ -133,7 +185,9 @@ private struct GroupPanHost: UIViewRepresentable {
             super.init()
             pan.addTarget(self, action: #selector(panned(_:)))
             pan.delegate = self
-            pan.cancelsTouchesInView = false
+            pan.cancelsTouchesInView = true
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
         }
 
         private func startedHere(_ gesture: UIPanGestureRecognizer) -> Bool {
@@ -147,15 +201,19 @@ private struct GroupPanHost: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 armed = startedHere(gesture)
+                peak = 0
             case .changed:
                 guard armed else { return }
                 let translation = gesture.translation(in: gesture.view)
-                guard abs(translation.x) > abs(translation.y) else { return }
-                onChange(max(0, -translation.x))
+                let traveled = max(0, -translation.x)
+                guard traveled > abs(translation.y) else { return }
+                peak = max(peak, traveled)
+                onChange(traveled)
             case .ended, .cancelled, .failed:
                 let translation = gesture.translation(in: gesture.view)
-                let traveled = armed ? max(0, -translation.x) : 0
+                let traveled = armed ? max(peak, max(0, -translation.x)) : 0
                 armed = false
+                peak = 0
                 guard traveled > 0 else { return }
                 onEnd(traveled)
             default:
@@ -163,13 +221,30 @@ private struct GroupPanHost: UIViewRepresentable {
             }
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard checkIsShown, let anchor, let host = gestureRecognizer.view else { return true }
+            let point = touch.location(in: host)
+            let frame = anchor.convert(anchor.bounds, to: host)
+            let check = CGRect(x: frame.maxX - 96, y: frame.minY - 8, width: 108, height: frame.height + 16)
+            return !check.contains(point)
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            return startedHere(gesture)
+            guard startedHere(gesture) else { return false }
+            let velocity = gesture.velocity(in: gesture.view)
+            let translation = gesture.translation(in: gesture.view)
+            let clearlyVertical = abs(velocity.y) > max(abs(velocity.x), 24) && abs(translation.y) > abs(translation.x)
+            let clearlyRight = velocity.x > 40 && translation.x > 8
+            return !clearlyVertical && !clearlyRight
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            true
+            false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
         }
     }
 
@@ -191,8 +266,9 @@ private struct GroupPanHost: UIViewRepresentable {
             coordinator.anchor = self
             var view: UIView? = self
             while let current = view {
-                if current is UIScrollView {
-                    current.addGestureRecognizer(coordinator.pan)
+                if let scroll = current as? UIScrollView {
+                    scroll.delaysContentTouches = false
+                    scroll.addGestureRecognizer(coordinator.pan)
                     return
                 }
                 view = current.superview

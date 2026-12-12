@@ -64,6 +64,46 @@ final class ContrastTests: XCTestCase {
         }
     }
 
+    func testAdobeNoonTokensMeetWCAGAA() {
+        XCTAssertEqual(MailPalette.canvas(.light).hex, "#FFF3E6")
+        XCTAssertEqual(MailPalette.canvas(.dark).hex, "#1C1411")
+        XCTAssertEqual(MailPalette.card(.light).hex, "#FFFFFF")
+        XCTAssertEqual(MailPalette.card(.dark).hex, "#2B1E19")
+        XCTAssertEqual(MailPalette.bodyText(.light).hex, "#33201A")
+        XCTAssertEqual(MailPalette.bodyText(.dark).hex, "#FBEBDD")
+        XCTAssertEqual(MailPalette.secondaryText(.light).hex, "#6B5044")
+        XCTAssertEqual(MailPalette.secondaryText(.dark).hex, "#CDB3A3")
+        XCTAssertEqual(MailPalette.accent(.light).hex, "#B3441B")
+        XCTAssertEqual(MailPalette.accent(.dark).hex, "#FF9F73")
+        XCTAssertEqual(MailPalette.onAccent(.light).hex, "#FFFFFF")
+        XCTAssertEqual(MailPalette.onAccent(.dark).hex, "#2A1208")
+        XCTAssertEqual(MailPalette.secondary(.light).hex, "#245C9E")
+        XCTAssertEqual(MailPalette.secondary(.dark).hex, "#8FB5F2")
+        XCTAssertEqual(MailPalette.onSecondary(.light).hex, "#FFFFFF")
+        XCTAssertEqual(MailPalette.onSecondary(.dark).hex, "#0E2344")
+        XCTAssertEqual(MailPalette.line(.light).hex, "#F0DCCB")
+        XCTAssertEqual(MailPalette.line(.dark).hex, "#3B2B24")
+        XCTAssertEqual(MailPalette.dock(.light).hex, "#FFFFFF")
+        XCTAssertEqual(MailPalette.dock(.dark).hex, "#2F211B")
+        XCTAssertEqual(MailPalette.avatarChip(.light).hex, "#FCE3D2")
+        XCTAssertEqual(MailPalette.avatarChip(.dark).hex, "#43291E")
+        XCTAssertEqual(MailPalette.canvasDeep(.light), MailPalette.canvas(.light))
+        XCTAssertEqual(MailPalette.canvasDeep(.dark), MailPalette.canvas(.dark))
+        XCTAssertEqual(MailPalette.unread(.light), MailPalette.accent(.light))
+        XCTAssertEqual(MailPalette.unread(.dark), MailPalette.accent(.dark))
+
+        for scheme in MailPalette.Scheme.allCases {
+            assertRatio(MailPalette.onSecondary(scheme), MailPalette.secondary(scheme), minimum: 4.5, "mark on secondary \(scheme.rawValue)")
+            assertRatio(MailPalette.accent(scheme), MailPalette.avatarChip(scheme), minimum: 4.5, "accent initials \(scheme.rawValue)")
+            assertRatio(MailPalette.secondary(scheme), MailPalette.avatarChip(scheme), minimum: 4.5, "secondary initials \(scheme.rawValue)")
+            assertRatio(MailPalette.bodyText(scheme), MailPalette.dock(scheme), minimum: 4.5, "dock icon \(scheme.rawValue)")
+            assertRatio(MailPalette.onAccent(scheme), MailPalette.accent(scheme), minimum: 4.5, "selected dock icon \(scheme.rawValue)")
+            assertRatio(MailPalette.secondary(scheme), MailPalette.card(scheme), minimum: 4.5, "secondary on card \(scheme.rawValue)")
+            assertRatio(MailPalette.secondary(scheme), MailPalette.canvas(scheme), minimum: 4.5, "secondary on canvas \(scheme.rawValue)")
+            assertRatio(MailPalette.secondaryText(scheme), MailPalette.dock(scheme), minimum: 4.5, "secondary on dock \(scheme.rawValue)")
+        }
+    }
+
     private func assertRatio(_ foreground: PaletteColor, _ background: PaletteColor, minimum: Double, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let ratio = wcag(foreground, background)
         XCTAssertEqual(ratio, MailPalette.contrast(foreground, background), accuracy: 0.001, name, file: file, line: line)
