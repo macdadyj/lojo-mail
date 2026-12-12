@@ -700,8 +700,8 @@ final class MailUITests: XCTestCase {
         if row.frame.midY > app.windows.firstMatch.frame.maxY - 180 {
             app.swipeUp()
         }
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
-        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -200, dy: 0)))
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -220, dy: 0)))
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))

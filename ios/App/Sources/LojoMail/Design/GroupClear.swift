@@ -226,7 +226,10 @@ private struct GroupPanHost: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let velocity = gesture.velocity(in: gesture.view)
-            guard velocity.x < -50, abs(velocity.x) > abs(velocity.y) else { return false }
+            let translation = gesture.translation(in: gesture.view)
+            let left = velocity.x < -20 || translation.x < -8
+            let horizontal = abs(velocity.x) >= abs(velocity.y) || abs(translation.x) > abs(translation.y)
+            guard left && horizontal else { return false }
             return startedHere(gesture)
         }
 
