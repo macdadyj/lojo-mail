@@ -438,11 +438,9 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         shot(app, "swipe-clear")
-        if clear.isHittable {
-            clear.tap()
-        } else {
-            clear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        let far = target.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
+        let near = target.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
+        far.press(forDuration: 0.1, thenDragTo: near)
         let row = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
         shot(app, "group-cleared")
