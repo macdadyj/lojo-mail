@@ -39,11 +39,9 @@ struct GroupClear<Content: View>: View {
         }
         .overlay(alignment: .trailing) {
             if enabled, shift > 36 {
-                Color.clear
-                    .frame(width: 88)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: commit)
-                    .accessibilityHidden(true)
+                ClearHitButton(identifier: clearIdentifier, action: commit)
+                    .frame(width: 76, height: 76)
+                    .padding(.trailing, 4)
             }
         }
         .background(GroupPanHost(checkIsShown: shift > 36, onChange: { traveled in
@@ -88,9 +86,7 @@ struct GroupClear<Content: View>: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(InboxGestures.clearGroup)
-        .accessibilityIdentifier(clearIdentifier)
-        .accessibilityHint("Archives every conversation in this group")
+        .accessibilityHidden(true)
     }
 
     private func settle(_ next: CGFloat) {
@@ -106,6 +102,44 @@ struct GroupClear<Content: View>: View {
         drag = 0
         Haptics.success()
         onClear()
+    }
+}
+
+/// The visible check is drawn in SwiftUI. This control sits on top of it so a tap
+/// archives the group instead of falling through to the message.
+private struct ClearHitButton: UIViewRepresentable {
+    var identifier: String
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = InboxGestures.clearGroup
+        button.accessibilityHint = "Archives every conversation in this group"
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = InboxGestures.clearGroup
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func tapped() {
+            action()
+        }
     }
 }
 

@@ -685,19 +685,22 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
         let target = group.firstMatch
         let window = app.windows.firstMatch.frame
-        for _ in 0..<10 {
+        for _ in 0..<8 {
             let frame = target.frame
-            let placed = frame.minY > window.minY + 90 && frame.maxY < window.midY && frame.height > 40
-            if target.isHittable && placed { break }
-            if frame.minY < window.minY + 90 { app.swipeDown() } else { app.swipeUp() }
+            let placed = frame.minY > window.minY + 70 && frame.maxY < window.maxY - 160 && frame.width > 200 && frame.height > 40
+            if target.isHittable && placed { return target }
+            if frame.maxY > window.maxY - 160 || frame.minY > window.midY { app.swipeUp() } else { app.swipeDown() }
         }
         return target
     }
 
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
         let target = placeAdaGroup(app)
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+        let window = app.windows.firstMatch
+        let mid = min(max(target.frame.midY, window.frame.minY + 140), window.frame.maxY - 180)
+        let across = mid / window.frame.height
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: across))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: across))
         start.press(forDuration: 0.05, thenDragTo: end)
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
