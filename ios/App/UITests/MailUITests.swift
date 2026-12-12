@@ -411,6 +411,9 @@ final class MailUITests: XCTestCase {
         search.typeText("Gate")
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4))
         dismissSearch(app)
+        if app.keyboards.firstMatch.exists {
+            app.swipeDown()
+        }
 
         let compose = app.buttons["mail.compose"]
         XCTAssertTrue(compose.waitForExistence(timeout: 4))
@@ -433,8 +436,13 @@ final class MailUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         shot(app, "swipe-clear")
-        clear.tap()
+        if clear.isHittable {
+            clear.tap()
+        } else {
+            clear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         let row = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
         shot(app, "group-cleared")

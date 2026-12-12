@@ -27,13 +27,15 @@ struct GroupClear<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .trailing) {
+            content()
+                .offset(x: -shift)
+                .allowsHitTesting(shift < 36)
             clearButton
                 .padding(.trailing, 4)
                 .opacity(shift > 8 ? 1 : 0)
                 .allowsHitTesting(enabled && shift > 36)
                 .accessibilityHidden(!enabled || shift < 36)
-            content()
-                .offset(x: -shift)
+                .zIndex(1)
         }
         .background(GroupPanHost(onChange: { traveled in
             var transaction = Transaction()
