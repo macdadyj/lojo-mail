@@ -889,7 +889,8 @@ final class AppModel {
         remove(ids, from: folder)
         if launch.uiTest {
             for message in messages { undoMailbox[message.id] = message }
-            toast = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(Array(ids), folder))
+            let notice = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(Array(ids), folder))
+            withAnimation(nil) { toast = notice }
             return
         }
         do {

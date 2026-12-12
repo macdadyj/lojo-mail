@@ -94,23 +94,32 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             dockBar
         }
+        .overlay(alignment: .bottom) {
+            archiveToast
+        }
         .environment(\.dockClearance, 88)
         .font(LojoType.body)
-        .animation(Theme.spring, value: model.toast?.id)
         .environment(\.openReview, { showReview = true })
+    }
+
+    /// Drawn above the dock so the archive notice stays on screen.
+    @ViewBuilder
+    private var archiveToast: some View {
+        if let toast = model.toast {
+            ToastView(toast: toast) {
+                if let undo = toast.undo { Task { await model.perform(undo) } }
+            }
+            .padding(.bottom, 118)
+            .transition(.identity)
+            .task(id: toast.id) {
+                try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
+                if model.toast?.id == toast.id { model.toast = nil }
+            }
+        }
     }
 
     private var dockBar: some View {
         VStack(spacing: 8) {
-            if let toast = model.toast {
-                ToastView(toast: toast) {
-                    if let undo = toast.undo { Task { await model.perform(undo) } }
-                }
-                .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
-                    if model.toast?.id == toast.id { withAnimation { model.toast = nil } }
-                }
-            }
             HStack(alignment: .center, spacing: 14) {
                 pill
                 Spacer(minLength: 0)
@@ -147,6 +156,7 @@ struct RootView: View {
                 )
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var pill: some View {

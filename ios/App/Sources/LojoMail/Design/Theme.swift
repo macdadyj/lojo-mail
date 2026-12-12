@@ -200,6 +200,7 @@ struct ToastView: View {
             if toast.undo != nil {
                 Button("Undo", action: onUndo)
                     .font(.subheadline.weight(.bold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("mail.undo")
             }
         }
@@ -208,7 +209,6 @@ struct ToastView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
         .padding(.horizontal)
-        .accessibilityElement(children: .contain)
     }
 }
 

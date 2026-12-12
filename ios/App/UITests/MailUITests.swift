@@ -437,8 +437,10 @@ final class MailUITests: XCTestCase {
         clear.tap()
         let row = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
-        let undo = app.descendants(matching: .any)["mail.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        shot(app, "group-cleared")
+        let undo = app.buttons["mail.undo"]
+        let archived = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Archived'")).count
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear. archivedLabels=\(archived)")
         undo.tap()
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
     }
