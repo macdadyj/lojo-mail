@@ -431,9 +431,8 @@ final class MailUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
         let target = placeAdaGroup(app)
-        let far = target.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
-        let near = target.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
-        far.press(forDuration: 0.05, thenDragTo: near)
+        let far = target.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        far.press(forDuration: 0.05, thenDragTo: far.withOffset(CGVector(dx: -320, dy: 0)))
         assertGroupClearedAndUndo(app, shotName: nil)
     }
 
@@ -685,23 +684,19 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
         let target = group.firstMatch
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
+        for _ in 0..<6 {
             let frame = target.frame
-            let placed = frame.minY > window.minY + 70 && frame.maxY < window.maxY - 160 && frame.width > 200 && frame.height > 40
+            let placed = frame.midY > window.minY + 100 && frame.midY < window.maxY - 180 && frame.width > 200 && frame.height > 40
             if target.isHittable && placed { return target }
-            if frame.maxY > window.maxY - 160 || frame.minY > window.midY { app.swipeUp() } else { app.swipeDown() }
+            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
         }
         return target
     }
 
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
         let target = placeAdaGroup(app)
-        let window = app.windows.firstMatch
-        let mid = min(max(target.frame.midY, window.frame.minY + 140), window.frame.maxY - 180)
-        let across = mid / window.frame.height
-        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: across))
-        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: across))
-        start.press(forDuration: 0.05, thenDragTo: end)
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -160, dy: 0)))
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))
