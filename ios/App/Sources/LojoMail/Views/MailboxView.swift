@@ -156,7 +156,7 @@ struct MailboxView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 36)
         }
         .refreshable { await model.refresh(folder) }
         .aboveDock()

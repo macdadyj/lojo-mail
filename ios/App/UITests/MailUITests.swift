@@ -421,34 +421,47 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["New message"].waitForExistence(timeout: 6))
         dismissCompose(app)
 
-        let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
-        let target = group.firstMatch
-        let window = app.windows.firstMatch.frame
-        for _ in 0..<10 {
-            let frame = target.frame
-            let inUpperHalf = frame.minY > window.minY + 90 && frame.maxY < window.midY && frame.height > 40
-            if target.isHittable && inUpperHalf { break }
-            if frame.minY < window.minY + 90 { app.swipeDown() } else { app.swipeUp() }
-        }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
-        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let clear = revealAdaClear(app)
         shot(app, "swipe-clear")
+        clear.tap()
+        assertGroupClearedAndUndo(app, shotName: "group-cleared")
+    }
+
+    func testFullSwipeArchivesTheGroup() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        let target = placeAdaGroup(app)
         let far = target.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
         let near = target.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
-        far.press(forDuration: 0.1, thenDragTo: near)
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
-        shot(app, "group-cleared")
-        let undo = app.buttons["mail.undo"]
-        let archived = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Archived'")).count
-        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear. archivedLabels=\(archived)")
-        undo.tap()
-        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
+        far.press(forDuration: 0.05, thenDragTo: near)
+        assertGroupClearedAndUndo(app, shotName: nil)
+    }
+
+    func testUndoNoticeSitsAboveTheDock() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8), "\(appearance): inbox did not open")
+            let clear = revealAdaClear(app)
+            clear.tap()
+            let undo = app.buttons["mail.undo"]
+            XCTAssertTrue(undo.waitForExistence(timeout: 8), "\(appearance): Undo did not appear after tapping Clear group")
+            let window = app.windows.firstMatch.frame
+            XCTAssertLessThan(undo.frame.maxY, window.maxY - 88, "\(appearance): Undo overlaps the dock")
+            for _ in 0..<6 { app.swipeUp() }
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.row.'"))
+            var lowest = CGFloat(0)
+            var sawRow = false
+            for index in 0..<rows.count {
+                let frame = rows.element(boundBy: index).frame
+                guard frame.height > 20, frame.maxY < window.maxY else { continue }
+                sawRow = true
+                lowest = max(lowest, frame.maxY)
+            }
+            XCTAssertTrue(sawRow, "\(appearance): no message card is on screen")
+            XCTAssertLessThan(lowest, window.maxY - 96, "\(appearance): a card sits under the dock")
+            shot(app, "inbox-undo-\(appearance)")
+            app.terminate()
+        }
     }
 
     func testThemeLoadsInLightAndDark() {
@@ -665,6 +678,41 @@ final class MailUITests: XCTestCase {
         }
         assertShareSheet(app)
         dismissShareSheet(app)
+    }
+
+    private func placeAdaGroup(_ app: XCUIApplication) -> XCUIElement {
+        let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
+        XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
+        let target = group.firstMatch
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<10 {
+            let frame = target.frame
+            let placed = frame.minY > window.minY + 90 && frame.maxY < window.midY && frame.height > 40
+            if target.isHittable && placed { break }
+            if frame.minY < window.minY + 90 { app.swipeDown() } else { app.swipeUp() }
+        }
+        return target
+    }
+
+    private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
+        let target = placeAdaGroup(app)
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        return clear
+    }
+
+    private func assertGroupClearedAndUndo(_ app: XCUIApplication, shotName: String?) {
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
+        if let shotName { shot(app, shotName) }
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        undo.tap()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
     }
 
     private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {
