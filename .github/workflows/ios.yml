@@ -13,7 +13,7 @@ concurrency:
 jobs:
   ios:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
 
@@ -80,36 +80,7 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM=""
 
-  # Phone taps every screen. TestFlight waits for this job.
-  # Runs after the unit tests so the two jobs do not both wait on the only macOS runner.
-  # A queued job was being cancelled at 15 minutes while the other job held that runner.
-  phone-ui:
-    needs: [ios]
-    if: ${{ !cancelled() }}
-    runs-on: macos-26
-    timeout-minutes: 80
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Select Xcode 26
-        run: |
-          set -euo pipefail
-          if [[ -d /Applications/Xcode_26.6.app ]]; then
-            sudo xcode-select -s /Applications/Xcode_26.6.app
-          elif [[ -d /Applications/Xcode_26.app ]]; then
-            sudo xcode-select -s /Applications/Xcode_26.app
-          else
-            sudo xcode-select -s /Applications/Xcode.app
-          fi
-          xcodebuild -version
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate the Xcode project
-        working-directory: ios
-        run: xcodegen generate
-
+      # Same runner as the unit tests. A second macOS job was cancelled after waiting 15 minutes for a runner.
       - name: Phone UI tests
         working-directory: ios
         run: scripts/phone-ui-test.sh
@@ -123,7 +94,7 @@ jobs:
           if-no-files-found: warn
 
   testflight:
-    needs: [ios, phone-ui]
+    needs: [ios]
     if: github.event_name != 'pull_request'
     concurrency:
       group: testflight-${{ github.repository }}
