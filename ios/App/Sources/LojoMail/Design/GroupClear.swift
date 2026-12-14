@@ -19,7 +19,7 @@ struct GroupClear<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGFloat = 0
     @State private var resting: CGFloat = 0
-    @State private var didCommit = false
+    @State private var committedAt = Date.distantPast
 
     /// How far the cards travel before a release archives them. A shorter drag only reveals the check.
     private let travel: CGFloat = 280
@@ -40,22 +40,13 @@ struct GroupClear<Content: View>: View {
         }
         .overlay(alignment: .trailing) {
             if enabled {
-                ClearHitButton(identifier: clearIdentifier, action: commit)
+                ClearHitButton(identifier: clearIdentifier, action: commit, onChange: track, onEnd: finish)
                     .frame(width: 76, height: 76)
                     .padding(.trailing, 4)
                     .opacity(shift > 36 ? 1 : 0.01)
-                    .allowsHitTesting(shift > 36)
             }
         }
-        .background(GroupPanHost(checkIsShown: shift > 36, onChange: { traveled in
-            if traveled < 20 { didCommit = false }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { drag = traveled }
-        }, onEnd: { traveled in
-            guard traveled > 28 else { return }
-            finish(traveled)
-        }))
+        .background(GroupPanHost(checkIsShown: shift > 36, onChange: track, onEnd: finish))
         .simultaneousGesture(clearDrag)
         .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
             guard enabled else { return }
@@ -69,7 +60,6 @@ struct GroupClear<Content: View>: View {
             .onChanged { value in
                 guard enabled else { return }
                 let traveled = max(0, -value.translation.width)
-                if traveled < 20 { didCommit = false }
                 guard traveled > abs(value.translation.height) else { return }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
@@ -100,7 +90,14 @@ struct GroupClear<Content: View>: View {
         .accessibilityHidden(true)
     }
 
+    private func track(_ traveled: CGFloat) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { drag = min(max(traveled, 0), travel) }
+    }
+
     private func finish(_ traveled: CGFloat) {
+        guard traveled > 28 else { return }
         drag = 0
         guard enabled else {
             settle(0)
@@ -123,8 +120,9 @@ struct GroupClear<Content: View>: View {
     }
 
     private func commit() {
-        guard !didCommit else { return }
-        didCommit = true
+        let now = Date()
+        guard now.timeIntervalSince(committedAt) > 1.2 else { return }
+        committedAt = now
         resting = 0
         drag = 0
         Haptics.success()
@@ -137,9 +135,11 @@ struct GroupClear<Content: View>: View {
 private struct ClearHitButton: UIViewRepresentable {
     var identifier: String
     var action: () -> Void
+    var onChange: (CGFloat) -> Void
+    var onEnd: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(action: action)
+        Coordinator(action: action, onChange: onChange, onEnd: onEnd)
     }
 
     func makeUIView(context: Context) -> UIButton {
@@ -148,6 +148,7 @@ private struct ClearHitButton: UIViewRepresentable {
         button.accessibilityLabel = InboxGestures.clearGroup
         button.accessibilityHint = "Archives every conversation in this group"
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        button.addGestureRecognizer(context.coordinator.pan)
         return button
     }
 
@@ -155,17 +156,58 @@ private struct ClearHitButton: UIViewRepresentable {
         button.accessibilityIdentifier = identifier
         button.accessibilityLabel = InboxGestures.clearGroup
         context.coordinator.action = action
+        context.coordinator.onChange = onChange
+        context.coordinator.onEnd = onEnd
     }
 
-    final class Coordinator: NSObject {
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var action: () -> Void
+        var onChange: (CGFloat) -> Void
+        var onEnd: (CGFloat) -> Void
+        let pan = UIPanGestureRecognizer()
+        private var peak: CGFloat = 0
 
-        init(action: @escaping () -> Void) {
+        init(action: @escaping () -> Void, onChange: @escaping (CGFloat) -> Void, onEnd: @escaping (CGFloat) -> Void) {
             self.action = action
+            self.onChange = onChange
+            self.onEnd = onEnd
+            super.init()
+            pan.addTarget(self, action: #selector(panned(_:)))
+            pan.delegate = self
+            pan.cancelsTouchesInView = true
+            pan.delaysTouchesBegan = true
         }
 
         @objc func tapped() {
             action()
+        }
+
+        @objc func panned(_ gesture: UIPanGestureRecognizer) {
+            let translation = gesture.translation(in: gesture.view)
+            let traveled = max(0, -translation.x)
+            switch gesture.state {
+            case .changed:
+                guard traveled > abs(translation.y) else { return }
+                peak = max(peak, traveled)
+                onChange(traveled)
+            case .ended, .cancelled, .failed:
+                let distance = max(peak, traveled)
+                peak = 0
+                guard distance > 0 else { return }
+                onEnd(distance)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let gesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = gesture.velocity(in: gesture.view)
+            let translation = gesture.translation(in: gesture.view)
+            let clearlyVertical = abs(velocity.y) > max(abs(velocity.x), 24) && abs(translation.y) > abs(translation.x)
+            let clearlyRight = velocity.x > 40 && translation.x > 8
+            return !clearlyVertical && !clearlyRight
         }
     }
 }
@@ -196,76 +238,49 @@ private struct GroupPanHost: UIViewRepresentable {
     }
 
     @MainActor
-    final class Track {
-        let pan = UIPanGestureRecognizer()
-        var armed = false
-        var peak: CGFloat = 0
-    }
-
-    @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var checkIsShown = false
         var onChange: (CGFloat) -> Void
         var onEnd: (CGFloat) -> Void
         weak var anchor: AnchorView?
-        private var tracks: [Track] = []
+        let pan = UIPanGestureRecognizer()
+        private var armed = false
+        private var peak: CGFloat = 0
 
         init(onChange: @escaping (CGFloat) -> Void, onEnd: @escaping (CGFloat) -> Void) {
             self.onChange = onChange
             self.onEnd = onEnd
             super.init()
-        }
-
-        func attach(to hosts: [UIView]) {
-            let wanted = Set(hosts.map { ObjectIdentifier($0) })
-            tracks.removeAll { track in
-                guard let view = track.pan.view else { return true }
-                if wanted.contains(ObjectIdentifier(view)) { return false }
-                view.removeGestureRecognizer(track.pan)
-                return true
-            }
-            let attached = Set(tracks.compactMap { $0.pan.view }.map { ObjectIdentifier($0) })
-            for host in hosts where !attached.contains(ObjectIdentifier(host)) {
-                let track = Track()
-                track.pan.addTarget(self, action: #selector(panned(_:)))
-                track.pan.delegate = self
-                track.pan.cancelsTouchesInView = true
-                track.pan.delaysTouchesBegan = true
-                host.addGestureRecognizer(track.pan)
-                tracks.append(track)
-            }
-        }
-
-        private func track(for gesture: UIPanGestureRecognizer) -> Track? {
-            tracks.first { $0.pan === gesture }
+            pan.addTarget(self, action: #selector(panned(_:)))
+            pan.delegate = self
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
         }
 
         private func startedHere(_ gesture: UIPanGestureRecognizer) -> Bool {
-            guard let anchor, let host = gesture.view else { return false }
-            if anchor.bounds.width <= 20 { return true }
+            guard let anchor, let host = gesture.view, anchor.bounds.width > 20 else { return false }
             let point = gesture.location(in: host)
             let frame = anchor.convert(anchor.bounds, to: host)
-            return frame.insetBy(dx: -24, dy: -16).contains(point)
+            return frame.insetBy(dx: -12, dy: -8).contains(point)
         }
 
         @objc func panned(_ gesture: UIPanGestureRecognizer) {
-            guard let track = track(for: gesture) else { return }
             switch gesture.state {
             case .began:
-                track.armed = startedHere(gesture)
-                track.peak = 0
+                armed = startedHere(gesture)
+                peak = 0
             case .changed:
-                guard track.armed else { return }
+                guard armed else { return }
                 let translation = gesture.translation(in: gesture.view)
                 let traveled = max(0, -translation.x)
                 guard traveled > abs(translation.y) else { return }
-                track.peak = max(track.peak, traveled)
+                peak = max(peak, traveled)
                 onChange(traveled)
             case .ended, .cancelled, .failed:
                 let translation = gesture.translation(in: gesture.view)
-                let traveled = track.armed ? max(track.peak, max(0, -translation.x)) : 0
-                track.armed = false
-                track.peak = 0
+                let traveled = armed ? max(peak, max(0, -translation.x)) : 0
+                armed = false
+                peak = 0
                 guard traveled > 0 else { return }
                 onEnd(traveled)
             default:
@@ -287,12 +302,11 @@ private struct GroupPanHost: UIViewRepresentable {
             let velocity = gesture.velocity(in: gesture.view)
             let translation = gesture.translation(in: gesture.view)
             let clearlyVertical = abs(velocity.y) > max(abs(velocity.x), 24) && abs(translation.y) > abs(translation.x)
-            let clearlyRight = velocity.x > 40 && translation.x > 8
-            return !clearlyVertical && !clearlyRight
+            return !clearlyVertical
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            true
+            false
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
@@ -314,40 +328,16 @@ private struct GroupPanHost: UIViewRepresentable {
         }
 
         func attachIfNeeded() {
-            guard let coordinator, bounds.width > 20 else { return }
+            guard let coordinator, coordinator.pan.view == nil else { return }
             coordinator.anchor = self
-            guard let root = cardRoot() else { return }
-            let cards = controls(in: root, overlapping: self)
-            coordinator.attach(to: cards.isEmpty ? [root] : cards)
-        }
-
-        /// The group's own container, stopping before the scrolling list.
-        private func cardRoot() -> UIView? {
-            var candidate = superview
-            var view = superview
-            while let parent = view?.superview, !(parent is UIScrollView) {
-                candidate = parent
-                view = parent
-            }
-            return candidate
-        }
-
-        private func controls(in root: UIView, overlapping anchor: UIView) -> [UIView] {
-            let box = anchor.convert(anchor.bounds, to: nil).insetBy(dx: -8, dy: -8)
-            var found: [UIView] = []
-            func walk(_ view: UIView) {
-                if view is UIControl {
-                    let frame = view.convert(view.bounds, to: nil)
-                    if frame.width > 20, box.intersects(frame) {
-                        found.append(view)
-                    }
+            var view: UIView? = self
+            while let current = view {
+                if current is UIScrollView {
+                    current.addGestureRecognizer(coordinator.pan)
+                    return
                 }
-                for subview in view.subviews {
-                    walk(subview)
-                }
+                view = current.superview
             }
-            walk(root)
-            return found
         }
     }
 }

@@ -707,16 +707,7 @@ final class MailUITests: XCTestCase {
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -220, dy: 0)))
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        let deadline = Date().addingTimeInterval(4)
-        var revealed = false
-        while Date() < deadline {
-            if clear.exists, clear.isHittable {
-                revealed = true
-                break
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        XCTAssertTrue(revealed, "Swipe did not reveal Clear group")
+        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         return clear
     }
