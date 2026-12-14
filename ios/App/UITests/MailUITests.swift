@@ -526,14 +526,15 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 6), "\(identifier) is not in the inbox")
         let threadId = String(identifier.dropFirst("mail.row.".count))
         let remembered = row.label
+        let spokenValue = row.value as? String
         row.tap()
         let thread = app.descendants(matching: .any)["mail.thread.\(threadId)"]
         XCTAssertTrue(thread.waitForExistence(timeout: 6), "Tap on \(identifier) opened a different conversation")
         let subject = app.descendants(matching: .any)["mail.thread.subject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 6), "The opened conversation has no subject")
         let shown = subject.label
-        if let value = row.value as? String, !value.isEmpty, value != remembered {
-            XCTAssertEqual(shown, value, "Opened subject does not match the tapped row")
+        if let spokenValue, !spokenValue.isEmpty, spokenValue != remembered {
+            XCTAssertEqual(shown, spokenValue, "Opened subject does not match the tapped row")
         } else {
             XCTAssertTrue(remembered.contains(shown), "Opened \(shown), not the row \(identifier)")
         }
