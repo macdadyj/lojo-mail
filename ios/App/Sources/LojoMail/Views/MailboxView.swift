@@ -81,6 +81,7 @@ struct MailboxView: View {
                 }
                 .navigationDestination(for: ThreadRoute.self) { route in
                     ThreadView(threadId: route.threadId, folder: route.folder)
+                        .id(route)
                 }
                 .refreshable { await model.refresh(folder) }
                 .task(id: folder) {
@@ -241,8 +242,7 @@ struct MailboxView: View {
                 dayHeader(day).mailListRow()
                 ForEach(Array(day.groups.enumerated()), id: \.element.id) { index, group in
                     let ink = AvatarInk.alternating(index)
-                    // One list row per conversation. Several NavigationLinks in one row
-                    // make List push the wrong thread, and Back lands on another push.
+                    // One list row and one link per conversation. A shared row was pushing the neighbor.
                     ForEach(Array(group.conversations.enumerated()), id: \.element.id) { offset, conversation in
                         conversationCard(conversation, showFolder: showFolder, ink: ink)
                             .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
@@ -403,20 +403,19 @@ struct MailboxView: View {
 
     private func conversationCard(_ conversation: Conversation, showFolder: Bool, ink: AvatarInk) -> some View {
         let routeFolder = showFolder ? (conversation.latest.folderValue ?? folder) : folder
-        return HStack(spacing: 8) {
-            if selecting {
-                Button {
-                    if selectedThreads.contains(conversation.id) { selectedThreads.remove(conversation.id) } else { selectedThreads.insert(conversation.id) }
-                } label: {
-                    Image(systemName: selectedThreads.contains(conversation.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(Theme.accent)
+        let route = ThreadRoute(threadId: conversation.id, folder: routeFolder)
+        return NavigationLink(value: route) {
+            HStack(spacing: 8) {
+                if selecting {
+                    Button {
+                        if selectedThreads.contains(conversation.id) { selectedThreads.remove(conversation.id) } else { selectedThreads.insert(conversation.id) }
+                    } label: {
+                        Image(systemName: selectedThreads.contains(conversation.id) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(Theme.accent)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(selectedThreads.contains(conversation.id) ? "Deselect" : "Select")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(selectedThreads.contains(conversation.id) ? "Deselect" : "Select")
-            }
-            Button {
-                path.append(ThreadRoute(threadId: conversation.id, folder: routeFolder))
-            } label: {
                 ConversationRow(
                     conversation: conversation,
                     me: model.mailbox,
@@ -426,11 +425,11 @@ struct MailboxView: View {
                     onShare: { startListShare(conversation) }
                 )
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(conversation.subject)
+            .padding(16)
+            .lojoTile()
         }
-        .padding(16)
-        .lojoTile()
+        .buttonStyle(.plain)
+        .accessibilityValue(conversation.subject)
         .contextMenu { contextActions(conversation) }
     }
 
