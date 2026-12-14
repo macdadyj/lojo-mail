@@ -685,17 +685,26 @@ final class MailUITests: XCTestCase {
         dismissShareSheet(app)
     }
 
-    /// A short native swipe reveals Clear group. A full swipe is a separate test.
+    /// A short native swipe on the list row reveals Clear group. A full swipe is a separate test.
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
         let row = matching(app, "mail.row.thr_uitest_gate")
         XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
-        if row.frame.midY > app.windows.firstMatch.frame.maxY - 180 {
-            app.swipeUp()
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<4 {
+            let frame = row.frame
+            if frame.midY < window.maxY - 200, frame.midY > window.minY + 80 { break }
+            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
         }
-        row.swipeLeft()
+        let cell = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate").firstMatch
+        let target = cell.exists ? cell : row
+        target.swipeLeft()
         let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        if identified.waitForExistence(timeout: 4) { return identified }
-        let labeled = app.buttons["Clear group"]
+        if identified.waitForExistence(timeout: 2) { return identified }
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        start.press(forDuration: 0.15, thenDragTo: end)
+        if identified.waitForExistence(timeout: 3) { return identified }
+        let labeled = app.buttons["Clear group"].firstMatch
         XCTAssertTrue(labeled.waitForExistence(timeout: 2), "Swipe did not reveal Clear group")
         return labeled
     }
