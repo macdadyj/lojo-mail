@@ -654,6 +654,10 @@ final class MailUITests: XCTestCase {
 
         let notesActions = app.buttons["Actions for Gate notes.txt"]
         XCTAssertTrue(reveal(notesActions, in: app), "Attachment actions for the notes file are missing")
+        if !notesActions.isHittable {
+            dismissShareSheet(app)
+        }
+        XCTAssertTrue(notesActions.isHittable, "Share sheet was still covering the attachment actions")
         notesActions.tap()
         let menuShare = app.buttons["mail.share.attachment.menu.att_uitest_notes"]
         if menuShare.waitForExistence(timeout: 3) {
@@ -703,7 +707,16 @@ final class MailUITests: XCTestCase {
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -220, dy: 0)))
         let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
+        let deadline = Date().addingTimeInterval(4)
+        var revealed = false
+        while Date() < deadline {
+            if clear.exists, clear.isHittable {
+                revealed = true
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertTrue(revealed, "Swipe did not reveal Clear group")
         RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         return clear
     }
@@ -956,19 +969,30 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(appeared, "Share sheet did not appear", file: file, line: line)
     }
 
+    private func shareSheetIsUp(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any)["mail.share.sheet"].exists
+            || app.buttons["Copy"].exists
+            || app.otherElements["ActivityListView"].exists
+            || app.collectionViews["activityCollectionView"].exists
+    }
+
     private func dismissShareSheet(_ app: XCUIApplication) {
-        let close = app.buttons["Close"]
-        if close.waitForExistence(timeout: 2), close.isHittable {
-            close.tap()
-        } else {
-            app.swipeDown()
-        }
         let sheet = app.descendants(matching: .any)["mail.share.sheet"]
-        if sheet.exists {
-            _ = sheet.waitForNonExistence(timeout: 4)
+        for _ in 0..<6 {
+            if !shareSheetIsUp(app) { return }
+            let close = app.buttons["Close"].firstMatch
+            if close.exists, close.isHittable {
+                close.tap()
+            } else if sheet.exists {
+                sheet.swipeDown()
+            } else {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            }
+            if sheet.waitForNonExistence(timeout: 2), !shareSheetIsUp(app) { return }
         }
-        if app.buttons["Copy"].exists {
+        if shareSheetIsUp(app) {
             app.swipeDown()
+            _ = sheet.waitForNonExistence(timeout: 3)
         }
     }
 
