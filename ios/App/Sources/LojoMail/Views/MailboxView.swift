@@ -139,28 +139,30 @@ struct MailboxView: View {
 
     @ViewBuilder
     private var list: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                if results == nil { inboxHeader }
-                notices
-                if let results {
-                    searchResults(results)
-                } else {
-                    if searchPresented {
-                        VStack(alignment: .leading, spacing: 8) {
-                            suggestions
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    daySections(visible, showFolder: false)
-                }
+        List {
+            if results == nil {
+                inboxHeader.mailListRow()
             }
-            .padding(.top, 8)
-            .padding(.bottom, 36)
+            notices.mailListRow()
+            if let results {
+                searchResults(results)
+            } else {
+                if searchPresented {
+                    suggestions.mailListRow()
+                }
+                daySections(visible, showFolder: false)
+            }
+            Color.clear
+                .frame(height: 36)
+                .mailListRow()
+                .accessibilityHidden(true)
         }
+        .listStyle(.plain)
+        .listSectionSeparator(.hidden)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
         .refreshable { await model.refresh(folder) }
         .aboveDock()
-        .safeAreaPadding(.bottom, 72)
         .background(LojoBackground())
         .overlay { overlay }
         .font(LojoType.body)
@@ -216,37 +218,48 @@ struct MailboxView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 16)
     }
 
     @ViewBuilder
     private func daySections(_ conversations: [Conversation], showFolder: Bool) -> some View {
         let sections = InboxSections.days(from: conversations, me: model.mailbox)
         ForEach(sections) { day in
-            VStack(alignment: .leading, spacing: 12) {
-                dayHeader(day)
+            Section {
+                dayHeader(day).mailListRow()
                 ForEach(Array(day.groups.enumerated()), id: \.element.id) { index, group in
-                    GroupClear(enabled: canClearGroup, clearIdentifier: group.clearID) {
-                        VStack(spacing: 10) {
-                            ForEach(group.conversations) { conversation in
-                                conversationCard(conversation, showFolder: showFolder, ink: AvatarInk.alternating(index))
-                            }
+                    VStack(spacing: 10) {
+                        ForEach(group.conversations) { conversation in
+                            conversationCard(conversation, showFolder: showFolder, ink: AvatarInk.alternating(index))
                         }
-                    } onClear: {
-                        let messages = group.messages
-                        model.toast = Toast(
-                            text: messages.count == 1 ? "Archived" : "Archived \(messages.count)",
-                            systemImage: "archivebox.fill",
-                            undo: .moveBack(messages.map(\.id), folder)
-                        )
-                        Task { await model.archive(messages, from: folder) }
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(group.containerID)
+                    .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
+                        clearGroup(group)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if canClearGroup {
+                            Button {
+                                clearGroup(group)
+                            } label: {
+                                Label(InboxGestures.clearGroup, systemImage: "checkmark")
+                            }
+                            .tint(Theme.accent)
+                            .accessibilityIdentifier(group.clearID)
+                        }
+                    }
+                    .mailListRow()
                 }
             }
-            .padding(.horizontal, 16)
         }
+    }
+
+    /// Archives every conversation in the day-and-sender group. The model keeps the messages so Undo can put the group back.
+    private func clearGroup(_ group: InboxSections.Group) {
+        guard canClearGroup else { return }
+        let messages = group.messages
+        guard !messages.isEmpty else { return }
+        Task { await model.archive(messages, from: folder) }
     }
 
     private var accountMark: some View {
@@ -301,7 +314,6 @@ struct MailboxView: View {
                 filterChips
             }
         }
-        .padding(.horizontal, 16)
         .padding(.top, 4)
         .background(alignment: .topLeading) {
             let name = colorScheme == .dark ? "dark" : "light"
@@ -443,14 +455,13 @@ struct MailboxView: View {
 
     @ViewBuilder
     private func searchResults(_ messages: [Message]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(MailSearch.resultsTitle(count: messages.count))
-                .font(LojoType.subheadlineBold)
-                .foregroundStyle(Theme.secondaryText)
-                .padding(.horizontal, 20)
-                .accessibilityAddTraits(.isHeader)
-            daySections(Conversation.group(messages), showFolder: true)
-        }
+        Text(MailSearch.resultsTitle(count: messages.count))
+            .font(LojoType.subheadlineBold)
+            .foregroundStyle(Theme.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .mailListRow()
+        daySections(Conversation.group(messages), showFolder: true)
     }
 
     @ViewBuilder
@@ -913,5 +924,13 @@ struct ConversationRow: View {
             }
             .padding(.top, 2)
         }
+    }
+}
+
+private extension View {
+    func mailListRow() -> some View {
+        listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 }

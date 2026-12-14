@@ -886,10 +886,12 @@ final class AppModel {
 
     func archive(_ messages: [Message], from folder: Folder) async {
         let ids = Set(messages.map(\.id))
-        remove(ids, from: folder)
         if launch.uiTest {
             for message in messages { undoMailbox[message.id] = message }
-            let notice = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(Array(ids), folder))
+        }
+        remove(ids, from: folder)
+        if launch.uiTest {
+            let notice = Toast(text: messages.count == 1 ? "Archived" : "Archived \(messages.count)", systemImage: "archivebox.fill", undo: .moveBack(messages.map(\.id), folder))
             withAnimation(nil) { toast = notice }
             return
         }
@@ -961,14 +963,19 @@ final class AppModel {
             await refresh(.trash)
         case .moveBack(let ids, let folder):
             if launch.uiTest {
-                var state = folders[folder] ?? FolderState()
+                var next = folders
+                var state = next[folder] ?? FolderState()
                 for id in ids {
-                    if let message = undoMailbox.removeValue(forKey: id) {
-                        state.messages.append(message)
-                    }
+                    guard let message = undoMailbox.removeValue(forKey: id) else { continue }
+                    state.messages.removeAll { $0.id == message.id }
+                    state.messages.append(message)
                 }
-                state.updatedAt = state.updatedAt ?? Date()
-                folders[folder] = state
+                state.messages.sort { ($0.sentDate ?? .distantPast) > ($1.sentDate ?? .distantPast) }
+                state.updatedAt = Date()
+                state.loading = false
+                state.error = nil
+                next[folder] = state
+                folders = next
                 return
             }
             for id in ids { try? await call { try await $0.move(id, to: folder) } }

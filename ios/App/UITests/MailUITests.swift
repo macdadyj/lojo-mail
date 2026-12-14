@@ -430,9 +430,11 @@ final class MailUITests: XCTestCase {
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let target = placeAdaGroup(app)
-        let far = target.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
-        far.press(forDuration: 0.05, thenDragTo: far.withOffset(CGVector(dx: -320, dy: 0)))
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
         assertGroupClearedAndUndo(app, shotName: nil)
     }
 
@@ -683,33 +685,19 @@ final class MailUITests: XCTestCase {
         dismissShareSheet(app)
     }
 
-    private func placeAdaGroup(_ app: XCUIApplication) -> XCUIElement {
-        let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
-        let target = group.firstMatch
-        let window = app.windows.firstMatch.frame
-        for _ in 0..<6 {
-            let frame = target.frame
-            let placed = frame.midY > window.minY + 100 && frame.midY < window.maxY - 180 && frame.width > 200 && frame.height > 40
-            if target.isHittable && placed { return target }
-            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
-        }
-        return target
-    }
-
+    /// A short native swipe reveals Clear group. A full swipe is a separate test.
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
-        _ = placeAdaGroup(app)
         let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 4), "Ada's message is not on screen")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
         if row.frame.midY > app.windows.firstMatch.frame.maxY - 180 {
             app.swipeUp()
         }
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -220, dy: 0)))
-        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
-        return clear
+        row.swipeLeft()
+        let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
+        if identified.waitForExistence(timeout: 4) { return identified }
+        let labeled = app.buttons["Clear group"]
+        XCTAssertTrue(labeled.waitForExistence(timeout: 2), "Swipe did not reveal Clear group")
+        return labeled
     }
 
     private func assertGroupClearedAndUndo(_ app: XCUIApplication, shotName: String?) {
