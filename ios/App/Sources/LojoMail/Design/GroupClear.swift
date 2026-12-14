@@ -195,12 +195,14 @@ private struct GroupPanHost: UIViewRepresentable {
         view.attachIfNeeded()
     }
 
+    @MainActor
     final class Track {
         let pan = UIPanGestureRecognizer()
         var armed = false
         var peak: CGFloat = 0
     }
 
+    @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var checkIsShown = false
         var onChange: (CGFloat) -> Void
