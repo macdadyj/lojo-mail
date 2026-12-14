@@ -459,6 +459,118 @@ final class MailUITests: XCTestCase {
         shot(app, "search-empty-undo")
     }
 
+    /// A tap opens that row only. Back returns to the inbox, including inside a grouped card, after a scroll, and after Undo.
+    func testTapOpensTheTappedRowAndBackReturnsToTheInbox() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        assertIndexedRowsOpenThemselves(app)
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate")
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate_camera")
+
+        for _ in 0..<4 { app.swipeUp() }
+        assertIndexedRowsOpenThemselves(app)
+
+        let clear = revealAdaClear(app)
+        clear.tap()
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        undo.tap()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 6), "Undo did not restore the tapped row")
+        assertIndexedRowsOpenThemselves(app)
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate")
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate_camera")
+    }
+
+    private func assertIndexedRowsOpenThemselves(_ app: XCUIApplication) {
+        let ids = inboxRowIdentifiers(app)
+        XCTAssertGreaterThanOrEqual(ids.count, 5, "Inbox did not show five conversations, saw \(ids)")
+        let gate = ids.firstIndex(of: "mail.row.thr_uitest_gate")
+        let camera = ids.firstIndex(of: "mail.row.thr_uitest_gate_camera")
+        XCTAssertEqual(camera, (gate ?? -2) + 1, "South gate camera is not the second card in Ada's group: \(ids)")
+        for index in [0, 2, 4] {
+            openRowAndReturn(app, identifier: ids[index])
+        }
+    }
+
+    private func inboxRowIdentifiers(_ app: XCUIApplication) -> [String] {
+        for _ in 0..<6 { app.swipeDown() }
+        var ordered: [String] = []
+        var seen = Set<String>()
+        for _ in 0..<12 {
+            let window = app.windows.firstMatch.frame
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.row.'"))
+            var visible: [(CGFloat, String)] = []
+            for index in 0..<rows.count {
+                let element = rows.element(boundBy: index)
+                let frame = element.frame
+                guard frame.height > 20, frame.width > 40 else { continue }
+                guard frame.minY > window.minY, frame.maxY < window.maxY else { continue }
+                let id = element.identifier
+                guard id.hasPrefix("mail.row.") else { continue }
+                visible.append((frame.minY, id))
+            }
+            visible.sort { $0.0 < $1.0 }
+            for (_, id) in visible where seen.insert(id).inserted {
+                ordered.append(id)
+            }
+            if ordered.count >= 5 { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        return ordered
+    }
+
+    private func openRowAndReturn(_ app: XCUIApplication, identifier: String) {
+        let row = revealRow(app, identifier)
+        XCTAssertTrue(row.waitForExistence(timeout: 6), "\(identifier) is not in the inbox")
+        let threadId = String(identifier.dropFirst("mail.row.".count))
+        let remembered = row.label
+        row.tap()
+        let thread = app.descendants(matching: .any)["mail.thread.\(threadId)"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 6), "Tap on \(identifier) opened a different conversation")
+        let subject = app.descendants(matching: .any)["mail.thread.subject"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 6), "The opened conversation has no subject")
+        let shown = subject.label
+        if let value = row.value as? String, !value.isEmpty, value != remembered {
+            XCTAssertEqual(shown, value, "Opened subject does not match the tapped row")
+        } else {
+            XCTAssertTrue(remembered.contains(shown), "Opened \(shown), not the row \(identifier)")
+        }
+        let stacked = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.thread.thr_' AND identifier != %@", "mail.thread.\(threadId)"))
+        XCTAssertEqual(stacked.count, 0, "Tap pushed more than the tapped conversation")
+        let back = app.navigationBars.buttons["Inbox"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4), "Back to Inbox is missing")
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 4), "Back did not return to the inbox")
+        XCTAssertTrue(thread.waitForNonExistence(timeout: 4), "Back left \(threadId) on the stack")
+        let extraBars = app.navigationBars.allElementsBoundByIndex.filter { bar in
+            bar.exists && bar.isHittable && bar.identifier != "Inbox"
+        }
+        XCTAssertEqual(extraBars.count, 0, "Back left an extra screen on the stack")
+    }
+
+    private func revealRow(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        func ready() -> XCUIElement? {
+            let row = matching(app, identifier)
+            guard row.exists else { return nil }
+            let window = app.windows.firstMatch.frame
+            let frame = row.frame
+            if frame.height > 20, frame.midY > window.minY + 80, frame.midY < window.maxY - 160 { return row }
+            return nil
+        }
+        if let row = ready() { return row }
+        for _ in 0..<5 {
+            app.swipeDown()
+            if let row = ready() { return row }
+        }
+        for _ in 0..<8 {
+            app.swipeUp()
+            if let row = ready() { return row }
+        }
+        return matching(app, identifier)
+    }
+
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))

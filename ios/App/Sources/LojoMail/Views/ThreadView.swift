@@ -109,6 +109,14 @@ struct ThreadView: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("mail.thread.subject")
+                    .background(alignment: .topLeading) {
+                        Color.clear
+                            .frame(width: 4, height: 4)
+                            .accessibilityElement()
+                            .accessibilityIdentifier("mail.thread.\(threadId)")
+                            .accessibilityLabel("Opened conversation")
+                    }
                 if inTrash, let keep = messages.compactMap(\.keepUntil).compactMap(ISODate.parse).min() {
                     Banner(text: "\(trashedByText) · kept until \(keep.formatted(date: .abbreviated, time: .omitted))", systemImage: "trash", tint: Theme.secondaryText)
                 }

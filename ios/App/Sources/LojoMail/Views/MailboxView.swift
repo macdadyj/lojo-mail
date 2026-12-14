@@ -240,31 +240,39 @@ struct MailboxView: View {
             Section {
                 dayHeader(day).mailListRow()
                 ForEach(Array(day.groups.enumerated()), id: \.element.id) { index, group in
-                    VStack(spacing: 10) {
-                        ForEach(group.conversations) { conversation in
-                            conversationCard(conversation, showFolder: showFolder, ink: AvatarInk.alternating(index))
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier(group.containerID)
-                    .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
-                        clearGroup(group)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if canClearGroup {
-                            Button {
+                    let ink = AvatarInk.alternating(index)
+                    // One list row per conversation. Several NavigationLinks in one row
+                    // make List push the wrong thread, and Back lands on another push.
+                    ForEach(Array(group.conversations.enumerated()), id: \.element.id) { offset, conversation in
+                        conversationCard(conversation, showFolder: showFolder, ink: ink)
+                            .accessibilityAction(named: Text(InboxGestures.clearGroup)) {
                                 clearGroup(group)
-                            } label: {
-                                Label(InboxGestures.clearGroup, systemImage: "checkmark")
                             }
-                            .tint(Theme.accent)
-                            .accessibilityIdentifier(group.clearID)
-                        }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                if canClearGroup {
+                                    Button {
+                                        clearGroup(group)
+                                    } label: {
+                                        Label(InboxGestures.clearGroup, systemImage: "checkmark")
+                                    }
+                                    .tint(Theme.accent)
+                                    .accessibilityIdentifier(group.clearID)
+                                }
+                            }
+                            .listRowInsets(conversationRowInsets(position: offset, count: group.conversations.count))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                     }
-                    .mailListRow()
                 }
             }
         }
+    }
+
+    /// Matches the old grouped stack: 6pt outside the group, 10pt between its cards.
+    private func conversationRowInsets(position: Int, count: Int) -> EdgeInsets {
+        let top: CGFloat = position == 0 ? 6 : 5
+        let bottom: CGFloat = position == count - 1 ? 6 : 5
+        return EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16)
     }
 
     /// Archives every conversation in the day-and-sender group. The model keeps the messages so Undo can put the group back.
@@ -406,7 +414,9 @@ struct MailboxView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(selectedThreads.contains(conversation.id) ? "Deselect" : "Select")
             }
-            NavigationLink(value: ThreadRoute(threadId: conversation.id, folder: routeFolder)) {
+            Button {
+                path.append(ThreadRoute(threadId: conversation.id, folder: routeFolder))
+            } label: {
                 ConversationRow(
                     conversation: conversation,
                     me: model.mailbox,
@@ -417,6 +427,7 @@ struct MailboxView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityValue(conversation.subject)
         }
         .padding(16)
         .lojoTile()
