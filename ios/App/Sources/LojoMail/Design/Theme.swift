@@ -212,6 +212,32 @@ struct ToastView: View {
     }
 }
 
+extension View {
+    /// Pins the Archived/Undo notice to the bottom of this scroll container.
+    /// The list lays its rows out in the space above the notice.
+    func mailToastInset() -> some View {
+        modifier(MailToastInset())
+    }
+}
+
+private struct MailToastInset: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: model.toast == nil ? 0 : 8) {
+            if let toast = model.toast {
+                ToastView(toast: toast) {
+                    if let undo = toast.undo { Task { await model.perform(undo) } }
+                }
+                .task(id: toast.id) {
+                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
+                    if model.toast?.id == toast.id { model.toast = nil }
+                }
+            }
+        }
+    }
+}
+
 struct StateView: View {
     var title: String
     var systemImage: String

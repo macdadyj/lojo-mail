@@ -33,6 +33,12 @@ struct MailboxView: View {
 
     private var state: FolderState { model.state(folder) }
 
+    /// Local search with nothing left in this folder. The greeting stays out of the way so
+    /// "No matches" sits under the banners, in the space above the Undo notice.
+    private var searchMiss: Bool {
+        results == nil && visible.isEmpty && !query.isEmpty
+    }
+
     private var visible: [Conversation] {
         let conversations = state.conversations
         let labeled = labelFilter.map { label in
@@ -140,19 +146,20 @@ struct MailboxView: View {
     @ViewBuilder
     private var list: some View {
         List {
-            if results == nil {
+            if results == nil, !searchMiss {
                 inboxHeader.mailListRow()
             }
             notices.mailListRow()
+            if searchMiss {
+                searchEmpty.mailListRow()
+            }
             if let results {
                 searchResults(results)
             } else {
                 if searchPresented {
                     suggestions.mailListRow()
                 }
-                if visible.isEmpty && !query.isEmpty {
-                    searchEmpty.mailListRow()
-                } else {
+                if !visible.isEmpty || query.isEmpty {
                     daySections(visible, showFolder: false)
                 }
             }
@@ -166,6 +173,7 @@ struct MailboxView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
         .refreshable { await model.refresh(folder) }
+        .mailToastInset()
         .aboveDock()
         .background(LojoBackground())
         .overlay { overlay }
@@ -467,10 +475,9 @@ struct MailboxView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.top, 12)
         .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: 160, alignment: .top)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("mail.empty.search")
         .accessibilityLabel("\(notice.title). \(notice.message)")

@@ -56,6 +56,7 @@ struct ThreadView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { topToolbar }
+        .mailToastInset()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !messages.isEmpty { actionBar }
         }
