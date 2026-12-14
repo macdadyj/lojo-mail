@@ -150,7 +150,11 @@ struct MailboxView: View {
                 if searchPresented {
                     suggestions.mailListRow()
                 }
-                daySections(visible, showFolder: false)
+                if visible.isEmpty && !query.isEmpty {
+                    searchEmpty.mailListRow()
+                } else {
+                    daySections(visible, showFolder: false)
+                }
             }
             Color.clear
                 .frame(height: 36)
@@ -197,6 +201,7 @@ struct MailboxView: View {
                     Banner(text: "Bodies are sealed. Tap to load your envelope key.", systemImage: "key.fill", tint: Theme.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("mail.banner.sealed")
             }
             if folder == .inbox, model.reviewCount > 0, results == nil {
                 Button {
@@ -420,9 +425,6 @@ struct MailboxView: View {
                 StateView(title: notice.title, systemImage: "exclamationmark.magnifyingglass", message: searchError, actionTitle: ListStates.tryAgain) {
                     Task { await runSearch() }
                 }
-            } else if results?.isEmpty == true {
-                let notice = ListStates.empty(.search)
-                StateView(title: notice.title, systemImage: "magnifyingglass", message: notice.message)
             }
         } else if state.messages.isEmpty {
             if state.loading {
@@ -447,10 +449,29 @@ struct MailboxView: View {
                     StateView(title: emptyTitle, systemImage: folder.systemImage, message: emptyMessage)
                 }
             }
-        } else if visible.isEmpty && !query.isEmpty {
-            let notice = ListStates.empty(.search)
-            StateView(title: notice.title, systemImage: "magnifyingglass", message: notice.message)
         }
+    }
+
+    /// Sits in the list under the banners. A centered overlay was painting over them and over Undo.
+    private var searchEmpty: some View {
+        let notice = ListStates.empty(.search)
+        return VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(LojoType.title2)
+                .foregroundStyle(Theme.secondaryText)
+            Text(notice.title)
+                .font(LojoType.bodyBold)
+                .foregroundStyle(Theme.bodyText)
+            Text(notice.message)
+                .font(LojoType.footnote)
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("mail.empty.search")
+        .accessibilityLabel("\(notice.title). \(notice.message)")
     }
 
     @ViewBuilder
@@ -461,7 +482,11 @@ struct MailboxView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             .mailListRow()
-        daySections(Conversation.group(messages), showFolder: true)
+        if messages.isEmpty {
+            searchEmpty.mailListRow()
+        } else {
+            daySections(Conversation.group(messages), showFolder: true)
+        }
     }
 
     @ViewBuilder

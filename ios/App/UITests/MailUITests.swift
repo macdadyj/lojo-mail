@@ -427,6 +427,38 @@ final class MailUITests: XCTestCase {
         assertGroupClearedAndUndo(app, shotName: "group-cleared")
     }
 
+    func testSearchEmptyStateClearsBannersAndUndo() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        app.buttons["nav.search"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4), "Search did not open")
+        search.tap()
+        search.typeText("Gate")
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4))
+        let clear = revealAdaClear(app)
+        clear.tap()
+
+        let empty = app.descendants(matching: .any)["mail.empty.search"]
+        let sealed = app.descendants(matching: .any)["mail.banner.sealed"]
+        let queue = app.descendants(matching: .any)["mail.approval-queue.banner"]
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 6), "No matches did not appear under the banners")
+        XCTAssertTrue(sealed.waitForExistence(timeout: 4))
+        XCTAssertTrue(queue.waitForExistence(timeout: 4))
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        let emptyFrame = empty.frame.insetBy(dx: 1, dy: 1)
+        XCTAssertFalse(emptyFrame.intersects(sealed.frame), "No matches overlaps the sealed-key banner")
+        XCTAssertFalse(emptyFrame.intersects(queue.frame), "No matches overlaps the approval banner")
+        XCTAssertFalse(emptyFrame.intersects(undo.frame), "No matches overlaps Undo")
+        XCTAssertGreaterThanOrEqual(empty.frame.minY, max(sealed.frame.maxY, queue.frame.maxY) - 1, "No matches is not below the banners")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists, keyboard.frame.height > 40 {
+            XCTAssertFalse(emptyFrame.intersects(keyboard.frame), "No matches overlaps the keyboard")
+        }
+        shot(app, "search-empty-undo")
+    }
+
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
