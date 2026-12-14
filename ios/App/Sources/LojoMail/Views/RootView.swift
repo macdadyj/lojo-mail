@@ -13,7 +13,6 @@ struct RootView: View {
     private enum Pane: Hashable { case mail, rules, settings }
 
     var body: some View {
-        let toast = model.toast
         ZStack {
             switch model.phase {
             case .launching:
@@ -65,18 +64,6 @@ struct RootView: View {
         } message: {
             Text(model.keyImportError ?? "")
         }
-        .overlay(alignment: .bottom) {
-            if let toast {
-                ToastView(toast: toast) {
-                    if let undo = toast.undo { Task { await model.perform(undo) } }
-                }
-                .padding(.bottom, 112)
-                .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
-                    if model.toast?.id == toast.id { model.toast = nil }
-                }
-            }
-        }
     }
 
     private var incomingKeyTitle: String {
@@ -105,7 +92,18 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            dockBar
+            VStack(spacing: 8) {
+                if let toast = model.toast {
+                    ToastView(toast: toast) {
+                        if let undo = toast.undo { Task { await model.perform(undo) } }
+                    }
+                    .task(id: toast.id) {
+                        try? await Task.sleep(for: .seconds(toast.undo == nil ? 4 : 12))
+                        if model.toast?.id == toast.id { model.toast = nil }
+                    }
+                }
+                dockBar
+            }
         }
         .environment(\.dockClearance, 88)
         .font(LojoType.body)

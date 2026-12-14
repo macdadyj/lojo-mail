@@ -467,8 +467,10 @@ struct MailboxView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("mail.empty.search")
         .accessibilityLabel("\(notice.title). \(notice.message)")
