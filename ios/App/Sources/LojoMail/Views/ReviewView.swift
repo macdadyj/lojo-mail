@@ -41,6 +41,7 @@ struct ReviewView: View {
             }
             .listStyle(.insetGrouped)
             .lojoScreen()
+            .mailToastInset()
             .aboveDock()
             .navigationTitle(AppChrome.reviewTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -201,6 +202,7 @@ struct RulesView: View {
                 }
             }
             .lojoScreen()
+            .mailToastInset()
             .aboveDock()
             .navigationTitle("Rules")
             .refreshable { await model.refreshRules() }

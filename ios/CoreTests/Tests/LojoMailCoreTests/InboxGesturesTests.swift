@@ -11,12 +11,13 @@ final class InboxGesturesTests: XCTestCase {
         XCTAssertFalse(joined.localizedCaseInsensitiveContains("test mode"))
         XCTAssertFalse(joined.contains("AI"))
 
-        let view = try [mailboxView(), groupClearView(), inboxChrome()]
+        let view = try [mailboxView(), inboxChrome()]
             .map { try String(contentsOf: $0, encoding: .utf8) }
             .joined(separator: "\n")
         XCTAssertTrue(view.contains("InboxGestures.archive"))
         XCTAssertTrue(view.contains("InboxGestures.markRead"))
         XCTAssertTrue(view.contains("InboxGestures.clearGroup"))
+        XCTAssertTrue(view.contains("swipeActions(edge: .trailing, allowsFullSwipe: true)"))
         XCTAssertTrue(view.contains("accessibilityAction(named:"))
         XCTAssertTrue(view.contains("si.filter.swipe"))
         XCTAssertTrue(view.contains("mail.group.clear"))
@@ -24,10 +25,6 @@ final class InboxGesturesTests: XCTestCase {
 
     private func mailboxView() -> URL {
         appSource("Views/MailboxView.swift")
-    }
-
-    private func groupClearView() -> URL {
-        appSource("Design/GroupClear.swift")
     }
 
     private func inboxChrome() -> URL {

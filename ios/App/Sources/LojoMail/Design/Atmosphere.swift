@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// Warm ink (or cream) wash behind the mail. The lighter stop is at the top, where the day header sits.
+/// Adobe plaster behind the mail. One flat ground in each theme.
 struct LojoBackground: View {
     var body: some View {
-        LinearGradient(colors: [Theme.canvas, Theme.canvasDeep], startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea()
+        Theme.canvas.ignoresSafeArea()
     }
 }
 
@@ -12,6 +11,7 @@ extension View {
     func lojoScreen() -> some View {
         scrollContentBackground(.hidden)
             .background(LojoBackground())
+            .font(LojoType.body)
     }
 
     /// Lifts content above the floating dock. A navigation stack does not pick up the dock's own inset.
@@ -74,7 +74,7 @@ struct ParticleField: View {
     }
 }
 
-/// The LOJO envelope: cream (or ink) paper and a teal flap. It turns slowly inside the compose button.
+/// The LOJO envelope. It turns slowly inside the compose button until Reduce Motion is on.
 struct LojoMark: View {
     var paper: Color
     var flap: Color
@@ -104,16 +104,13 @@ struct ComposeMarkButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(Theme.accent)
-                LojoMark(
-                    paper: Theme.onAccent,
-                    flap: colorScheme == .dark ? Theme.accent : Theme.bodyText
-                )
-                .rotationEffect(.degrees(reduceMotion ? 0 : angle))
-                .padding(14)
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.secondary)
+                LojoMark(paper: Theme.onSecondary, flap: Theme.accent)
+                    .rotationEffect(.degrees(reduceMotion ? 0 : angle))
+                    .padding(14)
             }
             .frame(width: 60, height: 60)
-            .shadow(color: Theme.accent.opacity(0.28), radius: 10, y: 4)
+            .shadow(color: Theme.secondary.opacity(colorScheme == .dark ? 0.35 : 0.28), radius: 10, y: 4)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("New message")
@@ -127,7 +124,7 @@ struct ComposeMarkButton: View {
     }
 }
 
-/// Serif weekday, sans date, and a line of explanation. Used when a folder has nothing in it.
+/// Display title and a line of explanation. Used when a folder has nothing in it.
 struct StillInbox: View {
     var title: String
     var message: String
@@ -135,14 +132,17 @@ struct StillInbox: View {
     var body: some View {
         VStack(spacing: 8) {
             Text(title)
-                .font(.system(.largeTitle, design: .serif))
+                .font(LojoType.greeting)
                 .foregroundStyle(Theme.bodyText)
                 .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.7)
+                .lineLimit(3)
+                .minimumScaleFactor(0.6)
             Text(message)
-                .font(.body)
+                .font(LojoType.body)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
+                .lineLimit(4)
+                .minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 28)
         .accessibilityElement(children: .combine)

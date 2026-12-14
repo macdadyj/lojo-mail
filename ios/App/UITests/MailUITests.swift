@@ -411,6 +411,9 @@ final class MailUITests: XCTestCase {
         search.typeText("Gate")
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4))
         dismissSearch(app)
+        if app.keyboards.firstMatch.exists {
+            app.swipeDown()
+        }
 
         let compose = app.buttons["mail.compose"]
         XCTAssertTrue(compose.waitForExistence(timeout: 4))
@@ -418,25 +421,101 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["New message"].waitForExistence(timeout: 6))
         dismissCompose(app)
 
-        let group = app.descendants(matching: .any)["mail.group.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(group.firstMatch.waitForExistence(timeout: 6), "Ada's day group is missing")
-        let target = group.firstMatch
-        for _ in 0..<6 where target.exists && !target.isHittable {
-            app.swipeUp()
-        }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
-        let clear = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 4), "Swipe did not reveal Clear group")
+        let clear = revealAdaClear(app)
         shot(app, "swipe-clear")
         clear.tap()
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
+        assertGroupClearedAndUndo(app, shotName: "group-cleared")
+    }
+
+    func testSearchEmptyStateClearsBannersAndUndo() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        app.buttons["nav.search"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4), "Search did not open")
+        search.tap()
+        search.typeText("Gate")
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4))
+        let clear = revealAdaClear(app)
+        clear.tap()
+
+        let empty = app.descendants(matching: .any)["mail.empty.search"]
+        let sealed = app.descendants(matching: .any)["mail.banner.sealed"]
+        let queue = app.descendants(matching: .any)["mail.approval-queue.banner"]
         let undo = app.buttons["mail.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 4), "Undo did not appear")
-        undo.tap()
-        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 4), "Undo did not bring the conversation back")
+        XCTAssertTrue(empty.waitForExistence(timeout: 6), "No matches did not appear under the banners")
+        XCTAssertTrue(sealed.waitForExistence(timeout: 4))
+        XCTAssertTrue(queue.waitForExistence(timeout: 4))
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        let emptyFrame = empty.frame.insetBy(dx: 1, dy: 1)
+        XCTAssertFalse(emptyFrame.intersects(sealed.frame), "No matches overlaps the sealed-key banner")
+        XCTAssertFalse(emptyFrame.intersects(queue.frame), "No matches overlaps the approval banner")
+        XCTAssertFalse(emptyFrame.intersects(undo.frame), "No matches overlaps Undo")
+        XCTAssertGreaterThanOrEqual(empty.frame.minY, max(sealed.frame.maxY, queue.frame.maxY) - 1, "No matches is not below the banners")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists, keyboard.frame.height > 40 {
+            XCTAssertFalse(emptyFrame.intersects(keyboard.frame), "No matches overlaps the keyboard")
+        }
+        shot(app, "search-empty-undo")
+    }
+
+    func testFullSwipeArchivesTheGroup() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        assertGroupClearedAndUndo(app, shotName: nil)
+    }
+
+    func testUndoNoticeSitsAboveTheDock() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8), "\(appearance): inbox did not open")
+            let clear = revealAdaClear(app)
+            clear.tap()
+            let undo = app.buttons["mail.undo"]
+            XCTAssertTrue(undo.waitForExistence(timeout: 8), "\(appearance): Undo did not appear after tapping Clear group")
+            let window = app.windows.firstMatch.frame
+            XCTAssertLessThan(undo.frame.maxY, window.maxY - 88, "\(appearance): Undo overlaps the dock")
+            for _ in 0..<6 { app.swipeUp() }
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.row.'"))
+            var lowest = CGFloat(0)
+            var sawRow = false
+            for index in 0..<rows.count {
+                let frame = rows.element(boundBy: index).frame
+                guard frame.height > 20, frame.maxY < window.maxY else { continue }
+                sawRow = true
+                lowest = max(lowest, frame.maxY)
+            }
+            XCTAssertTrue(sawRow, "\(appearance): no message card is on screen")
+            XCTAssertLessThan(lowest, window.maxY - 96, "\(appearance): a card sits under the dock")
+            shot(app, "inbox-undo-\(appearance)")
+            app.terminate()
+        }
+    }
+
+    func testThemeLoadsInLightAndDark() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8), "\(appearance): inbox did not open")
+            let theme = app.descendants(matching: .any)["mail.theme"]
+            XCTAssertTrue(theme.waitForExistence(timeout: 6), "\(appearance): theme did not load")
+            XCTAssertTrue(theme.label.localizedCaseInsensitiveContains(appearance), "\(appearance): loaded \(theme.label)")
+            let greeting = app.descendants(matching: .any)["mail.greeting"]
+            XCTAssertTrue(greeting.firstMatch.waitForExistence(timeout: 4), "\(appearance): greeting is missing")
+            let spoken = greeting.firstMatch.label
+            XCTAssertTrue(
+                spoken.contains("Good morning") || spoken.contains("Good afternoon") || spoken.contains("Good evening"),
+                spoken
+            )
+            XCTAssertTrue(app.buttons["mail.filter.all"].waitForExistence(timeout: 4), "\(appearance): All mail chip is missing")
+            XCTAssertTrue(app.buttons["mail.compose"].exists, "\(appearance): compose button is missing")
+            XCTAssertTrue(app.descendants(matching: .any)["nav.pill"].exists, "\(appearance): dock is missing")
+            app.terminate()
+        }
     }
 
     func testHtmlMessageRendersInLightAndDark() {
@@ -609,6 +688,10 @@ final class MailUITests: XCTestCase {
 
         let notesActions = app.buttons["Actions for Gate notes.txt"]
         XCTAssertTrue(reveal(notesActions, in: app), "Attachment actions for the notes file are missing")
+        if !notesActions.isHittable {
+            dismissShareSheet(app)
+        }
+        XCTAssertTrue(notesActions.isHittable, "Share sheet was still covering the attachment actions")
         notesActions.tap()
         let menuShare = app.buttons["mail.share.attachment.menu.att_uitest_notes"]
         if menuShare.waitForExistence(timeout: 3) {
@@ -632,6 +715,56 @@ final class MailUITests: XCTestCase {
         }
         assertShareSheet(app)
         dismissShareSheet(app)
+    }
+
+    /// A short native swipe on the list row reveals Clear group. A full swipe is a separate test.
+    private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<4 {
+            let frame = row.frame
+            if frame.midY < window.maxY - 200, frame.midY > window.minY + 80 { break }
+            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
+        }
+        let cell = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate").firstMatch
+        let target = cell.exists ? cell : row
+        target.swipeLeft()
+        let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
+        if identified.waitForExistence(timeout: 2) { return identified }
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        start.press(forDuration: 0.15, thenDragTo: end)
+        if identified.waitForExistence(timeout: 3) { return identified }
+        let labeled = app.buttons["Clear group"].firstMatch
+        XCTAssertTrue(labeled.waitForExistence(timeout: 2), "Swipe did not reveal Clear group")
+        return labeled
+    }
+
+    private func assertGroupClearedAndUndo(_ app: XCUIApplication, shotName: String?) {
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 4), "Clear group left the conversation on screen")
+        if let shotName { shot(app, shotName) }
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        undo.tap()
+        let restored = matching(app, "mail.row.thr_uitest_gate")
+        let back = restored.waitForExistence(timeout: 2) || findRestoredGate(app)
+        XCTAssertTrue(back, "Undo did not bring the conversation back")
+    }
+
+    /// A long clear swipe can leave the restored card off the screen. Look for it, both ways.
+    private func findRestoredGate(_ app: XCUIApplication) -> Bool {
+        let row = matching(app, "mail.row.thr_uitest_gate")
+        for _ in 0..<4 {
+            if row.exists { return true }
+            app.swipeDown()
+        }
+        for _ in 0..<6 {
+            if row.exists { return true }
+            app.swipeUp()
+        }
+        return row.waitForExistence(timeout: 2)
     }
 
     private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {
@@ -856,19 +989,30 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(appeared, "Share sheet did not appear", file: file, line: line)
     }
 
+    private func shareSheetIsUp(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any)["mail.share.sheet"].exists
+            || app.buttons["Copy"].exists
+            || app.otherElements["ActivityListView"].exists
+            || app.collectionViews["activityCollectionView"].exists
+    }
+
     private func dismissShareSheet(_ app: XCUIApplication) {
-        let close = app.buttons["Close"]
-        if close.waitForExistence(timeout: 2), close.isHittable {
-            close.tap()
-        } else {
-            app.swipeDown()
-        }
         let sheet = app.descendants(matching: .any)["mail.share.sheet"]
-        if sheet.exists {
-            _ = sheet.waitForNonExistence(timeout: 4)
+        for _ in 0..<6 {
+            if !shareSheetIsUp(app) { return }
+            let close = app.buttons["Close"].firstMatch
+            if close.exists, close.isHittable {
+                close.tap()
+            } else if sheet.exists {
+                sheet.swipeDown()
+            } else {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            }
+            if sheet.waitForNonExistence(timeout: 2), !shareSheetIsUp(app) { return }
         }
-        if app.buttons["Copy"].exists {
+        if shareSheetIsUp(app) {
             app.swipeDown()
+            _ = sheet.waitForNonExistence(timeout: 3)
         }
     }
 

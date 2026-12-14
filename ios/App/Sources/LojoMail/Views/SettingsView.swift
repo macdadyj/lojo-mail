@@ -248,6 +248,7 @@ struct SettingsView: View {
                 }
             }
             .lojoScreen()
+            .mailToastInset()
             .aboveDock()
             .navigationTitle("Settings")
             .sheet(isPresented: $showKeySetup) { KeySetupView() }
