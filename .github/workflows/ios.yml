@@ -81,7 +81,11 @@ jobs:
             DEVELOPMENT_TEAM=""
 
   # Phone taps every screen. TestFlight waits for this job.
+  # Runs after the unit tests so the two jobs do not both wait on the only macOS runner.
+  # A queued job was being cancelled at 15 minutes while the other job held that runner.
   phone-ui:
+    needs: [ios]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 80
     steps:
