@@ -830,18 +830,30 @@ final class MailUITests: XCTestCase {
         dismissShareSheet(app)
     }
 
-    /// A short native swipe on the list row reveals Clear group. A full swipe is a separate test.
+    /// A short native swipe on the visible list row reveals Clear group. A full swipe is a separate test.
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<4 {
-            let frame = row.frame
-            if frame.midY < window.maxY - 200, frame.midY > window.minY + 80 { break }
-            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
+        func onScreen(_ frame: CGRect) -> Bool {
+            frame.height > 20 && frame.midY > window.minY + 80 && frame.midY < window.maxY - 200
         }
-        let cell = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate").firstMatch
-        let target = cell.exists ? cell : row
+        var row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        for _ in 0..<8 {
+            row = matching(app, "mail.row.thr_uitest_gate")
+            if onScreen(row.frame) { break }
+            if row.frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
+        }
+        row = matching(app, "mail.row.thr_uitest_gate")
+        XCTAssertTrue(onScreen(row.frame), "Ada's message is not in the swipeable area")
+        let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
+        var target = row
+        for index in 0..<cells.count {
+            let cell = cells.element(boundBy: index)
+            if onScreen(cell.frame) {
+                target = cell
+                break
+            }
+        }
         target.swipeLeft()
         let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         if identified.waitForExistence(timeout: 2) { return identified }
