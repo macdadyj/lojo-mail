@@ -833,32 +833,44 @@ final class MailUITests: XCTestCase {
     /// A short native swipe on the visible list row reveals Clear group. A full swipe is a separate test.
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
         let window = app.windows.firstMatch.frame
-        func onScreen(_ frame: CGRect) -> Bool {
-            frame.height > 20 && frame.midY > window.minY + 80 && frame.midY < window.maxY - 200
-        }
-        var row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
-        for _ in 0..<8 {
-            row = matching(app, "mail.row.thr_uitest_gate")
-            if onScreen(row.frame) { break }
-            if row.frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
-        }
-        row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(onScreen(row.frame), "Ada's message is not in the swipeable area")
-        let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
-        var target = row
-        for index in 0..<cells.count {
-            let cell = cells.element(boundBy: index)
-            if onScreen(cell.frame) {
-                target = cell
-                break
+        func visibleCell() -> XCUIElement? {
+            let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
+            var overlapping: XCUIElement?
+            for index in 0..<cells.count {
+                let cell = cells.element(boundBy: index)
+                let frame = cell.frame
+                guard frame.width > 40, frame.height > 40 else { continue }
+                if frame.minY > window.minY + 20, frame.maxY < window.maxY - 40 { return cell }
+                if frame.intersects(window) { overlapping = cell }
             }
+            return overlapping
         }
-        target.swipeLeft()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 8), "Ada's message is not on screen")
+        var target = visibleCell()
+        for _ in 0..<6 where target == nil {
+            let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
+            var goUp = true
+            var closest = CGFloat.greatestFiniteMagnitude
+            for index in 0..<cells.count {
+                let frame = cells.element(boundBy: index).frame
+                guard frame.height > 40 else { continue }
+                let distance = abs(frame.midY - window.midY)
+                if distance < closest {
+                    closest = distance
+                    goUp = frame.midY > window.midY
+                }
+            }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goUp ? 0.72 : 0.42))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goUp ? 0.48 : 0.68))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            target = visibleCell()
+        }
+        let swipeTarget = target ?? matching(app, "mail.row.thr_uitest_gate")
+        swipeTarget.swipeLeft()
         let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         if identified.waitForExistence(timeout: 2) { return identified }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        let start = swipeTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = swipeTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
         start.press(forDuration: 0.15, thenDragTo: end)
         if identified.waitForExistence(timeout: 3) { return identified }
         let labeled = app.buttons["Clear group"].firstMatch
