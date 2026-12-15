@@ -9,6 +9,8 @@ export interface ParsedAttachment {
   contentType: string;
   size: number;
   bytes: Uint8Array;
+  /** Content-ID without brackets, for an inline `cid:` part. */
+  contentId?: string;
 }
 
 export interface ParsedInbound {
@@ -64,6 +66,11 @@ function referenceList(value: string | string[] | undefined): string[] {
   if (!value) return [];
   const parts = Array.isArray(value) ? value : value.split(/\s+/);
   return parts.map((part) => normalizeMessageId(part)).filter((part) => part.length > 0);
+}
+
+function contentIdOf(item: { cid?: string; contentId?: string }): string | undefined {
+  const raw = (item.cid || item.contentId || "").replace(/^<|>$/g, "").trim();
+  return raw || undefined;
 }
 
 function looksLikePgp(parsed: ParsedInbound, contentType: string): boolean {
@@ -144,12 +151,14 @@ export async function parseMime(raw: Buffer | string): Promise<ParsedInbound> {
   const from = fromList[0] ?? { email: "unknown@invalid" };
   const attachments: ParsedAttachment[] = (parsed.attachments ?? []).map((item, index) => {
     const bytes = new Uint8Array(item.content);
+    const contentId = contentIdOf(item);
     return {
       id: `att${index + 1}`,
       filename: item.filename ?? "attachment",
       contentType: item.contentType || "application/octet-stream",
       size: item.size ?? bytes.byteLength,
       bytes,
+      ...(contentId ? { contentId } : {}),
     };
   });
   const headers = rawHeaders(buffer);

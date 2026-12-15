@@ -102,7 +102,7 @@ interface at the largest Dynamic Type size and with VoiceOver, and an iPad if on
 - **Offline**: the offline banner and cached lists weren't captured (needs airplane mode on the phone).
 - **Reply/forward into real threads** (`threadId`/`inReplyTo`), **AI reply** and **AI rewrite** against the live
   LLM, and **PGP** modes other than auto.
-- **HTML mail** renders in a sandboxed web view (JavaScript off, remote images blocked). A text part is kept for snippets, quotes, and SI. The web view falls back to that plain text if it cannot draw the HTML.
+- **HTML mail** renders in a sandboxed web view (JavaScript off). Wide messages scale to the phone width and can still pan sideways; pinch zoom stays on. Images, including remote https and inline `cid:` parts, keep their aspect ratio and are capped to the message width. A message that sets its own colors is not recolored for dark mode. A text part is kept for snippets, quotes, and SI. The web view falls back to that plain text if it cannot draw the HTML.
 - **Large received attachments** (only a 70 KB vector and the one real image), and types Quick Look can't show.
 - **OpenPGP-encrypted sends with files** live: `pgp: auto` encrypts only when the server holds an OpenPGP key for
   lojo-test@, which the API can't show or set, and today's approve-and-send doesn't say how a message went out (the

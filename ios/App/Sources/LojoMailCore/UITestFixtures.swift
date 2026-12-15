@@ -46,6 +46,7 @@ public enum UITestFixtures {
         """)
         messages.append(htmlMessage())
         messages.append(contentsOf: nextdoorMessages())
+        messages.append(contentsOf: readabilityMessages())
         return messages
     }
 
@@ -106,6 +107,139 @@ public enum UITestFixtures {
             text: text,
             html: html,
             attachments: []
+        )
+    }
+
+    public static let wideThreadId = "thr_uitest_html_wide"
+    public static let wideMessageId = "msg_uitest_html_wide"
+    public static let darkThreadId = "thr_uitest_html_dark"
+    public static let darkMessageId = "msg_uitest_html_dark"
+    public static let lightThreadId = "thr_uitest_html_light"
+    public static let lightMessageId = "msg_uitest_html_light"
+    public static let colorlessThreadId = "thr_uitest_html_colorless"
+    public static let colorlessMessageId = "msg_uitest_html_colorless"
+    public static let inkThreadId = "thr_uitest_html_ink"
+    public static let inkMessageId = "msg_uitest_html_ink"
+    public static let groundThreadId = "thr_uitest_html_ground"
+    public static let groundMessageId = "msg_uitest_html_ground"
+    public static let plainThreadId = "thr_uitest_plain"
+    public static let plainMessageId = "msg_uitest_plain"
+    public static let badgeAttachmentId = "att_uitest_badge"
+
+    /// Synthetic HTML and one plain note. Dates sit under the October fixtures so Ada's group stays together.
+    private static func readabilityMessages() -> [Message] {
+        [
+            readable(
+                id: wideMessageId,
+                threadId: wideThreadId,
+                from: "Harbor Market",
+                email: "market@harbor.example",
+                subject: "Harbor market this week",
+                date: "2026-09-20T15:00:00.000Z",
+                text: "Harbor stalls open at eight. Lighthouse tours leave at four.",
+                html: HTMLMailFixtures.wideNewsletter,
+                attachments: [
+                    AttachmentMeta(
+                        id: badgeAttachmentId,
+                        filename: "badge.png",
+                        contentType: "image/png",
+                        size: HTMLMailFixtures.badgePNG.count,
+                        contentId: HTMLMailFixtures.cidContentId
+                    ),
+                ]
+            ),
+            readable(
+                id: darkMessageId,
+                threadId: darkThreadId,
+                from: "Night Market",
+                email: "night@market.example",
+                subject: "Night market",
+                date: "2026-09-19T15:00:00.000Z",
+                text: "The stall lights stay warm against the dark page.",
+                html: HTMLMailFixtures.darkPalette
+            ),
+            readable(
+                id: lightMessageId,
+                threadId: lightThreadId,
+                from: "Morning Market",
+                email: "morning@market.example",
+                subject: "Morning market",
+                date: "2026-09-18T15:00:00.000Z",
+                text: "The bread is on the front table and the awning is white.",
+                html: HTMLMailFixtures.lightPalette
+            ),
+            readable(
+                id: colorlessMessageId,
+                threadId: colorlessThreadId,
+                from: "Plain Note",
+                email: "note@market.example",
+                subject: "A note with no colors",
+                date: "2026-09-17T15:00:00.000Z",
+                text: "A note with no colors of its own, just the words.",
+                html: HTMLMailFixtures.colorless
+            ),
+            readable(
+                id: inkMessageId,
+                threadId: inkThreadId,
+                from: "Ink Only",
+                email: "ink@market.example",
+                subject: "Ink without a background",
+                date: "2026-09-16T15:00:00.000Z",
+                text: "This note names a text color and no background.",
+                html: HTMLMailFixtures.textWithoutBackground
+            ),
+            readable(
+                id: groundMessageId,
+                threadId: groundThreadId,
+                from: "Ground Only",
+                email: "ground@market.example",
+                subject: "A dark background",
+                date: "2026-09-15T15:00:00.000Z",
+                text: "This note names a dark background and no text color.",
+                html: HTMLMailFixtures.backgroundWithoutText
+            ),
+            readable(
+                id: plainMessageId,
+                threadId: plainThreadId,
+                from: "Plain Words",
+                email: "words@market.example",
+                subject: "Plain text note",
+                date: "2026-09-14T15:00:00.000Z",
+                text: HTMLMailFixtures.plainText,
+                html: nil
+            ),
+        ]
+    }
+
+    private static func readable(
+        id: String,
+        threadId: String,
+        from: String,
+        email: String,
+        subject: String,
+        date: String,
+        text: String,
+        html: String?,
+        attachments: [AttachmentMeta] = []
+    ) -> Message {
+        Message(
+            id: id,
+            threadId: threadId,
+            folder: "inbox",
+            origin: "inbound",
+            from: Address(name: from, email: email),
+            to: [Address(email: mailbox)],
+            subject: subject,
+            date: date,
+            snippet: text,
+            unread: false,
+            labels: [],
+            bulk: false,
+            verdicts: Verdicts(spf: "pass", dkim: "pass", dmarc: "pass"),
+            locked: false,
+            text: text,
+            html: html,
+            attachments: attachments
         )
     }
 
@@ -196,6 +330,9 @@ public enum UITestFixtures {
 
     /// Bytes the UI-test mailbox returns from `attachmentData`. Same in-memory path as message text: nothing is fetched and nothing is written ahead of the share sheet.
     public static func attachmentData(messageId: String, attachmentId: String) -> Data? {
+        if messageId == wideMessageId, attachmentId == badgeAttachmentId {
+            return HTMLMailFixtures.badgePNG
+        }
         guard messageId == Self.messageId else { return nil }
         switch attachmentId {
         case imageAttachmentId:
@@ -216,6 +353,24 @@ public enum UITestFixtures {
     public static func body(for message: Message) -> SealedBody {
         if message.threadId.hasPrefix("thr_uitest_nextdoor") {
             return SealedBody(text: message.text ?? "", html: message.html)
+        }
+        switch message.id {
+        case wideMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.wideNewsletter)
+        case darkMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.darkPalette)
+        case lightMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.lightPalette)
+        case colorlessMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.colorless)
+        case inkMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.textWithoutBackground)
+        case groundMessageId:
+            return SealedBody(text: message.text ?? "", html: HTMLMailFixtures.backgroundWithoutText)
+        case plainMessageId:
+            return SealedBody(text: HTMLMailFixtures.plainText, html: nil)
+        default:
+            break
         }
         if message.id == htmlMessageId {
             return SealedBody(

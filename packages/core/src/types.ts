@@ -41,6 +41,8 @@ export interface AttachmentMeta {
   filename: string;
   contentType: string;
   size: number;
+  /** Content-ID without brackets, when the part was inline (`cid:` in the HTML). */
+  contentId?: string;
 }
 
 export interface DraftAttachment extends AttachmentMeta {

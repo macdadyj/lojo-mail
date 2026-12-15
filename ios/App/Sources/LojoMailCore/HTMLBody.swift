@@ -133,14 +133,19 @@ public enum HTMLBody {
     }
 }
 
-/// The document handed to the sandboxed web view. Scripts are removed. Remote images are refused by CSP.
+/// The document handed to the sandboxed web view. Scripts, frames, and remote styles are removed.
+/// Images stay: remote https pictures and `cid:` parts rewritten to data URLs.
 public enum HTMLDocument {
     public static let ruleListIdentifier = "lojo.mail.html.block-remote"
 
-    /// Content-blocker rules: every remote image, font, script, and stylesheet.
+    /// Blocks remote scripts, style sheets, fonts, and media. Images are not in this list, so a
+    /// newsletter photo can load. The CSP still refuses scripts and connections.
     public static let contentRuleList = """
-    [{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","font","media","script","svg-document","popup","raw"]},"action":{"type":"block"}},{"trigger":{"url-filter":"https?://.*"},"action":{"type":"block"}}]
+    [{"trigger":{"url-filter":".*","resource-type":["style-sheet","font","media","script","svg-document","popup","raw"]},"action":{"type":"block"}}]
     """
+
+    /// Allows pinch zoom. A wide message is refit to its content width after layout.
+    public static let viewport = "width=device-width, initial-scale=1, minimum-scale=0.25, maximum-scale=5, user-scalable=yes"
 
     public static func sanitized(_ html: String) -> String {
         var text = html.replacingOccurrences(of: "\0", with: "")
@@ -158,15 +163,21 @@ public enum HTMLDocument {
         return text
     }
 
-    /// Full document with a CSP and colors for mail that does not set its own.
-    /// Author styles loaded after this block still win, so a designed email keeps its palette.
-    public static func document(wrapping html: String) -> String {
-        let safe = shortenLongURLText(shortenLongURLAnchors(sanitized(html)))
+    /// Full document with a CSP. Author styles loaded after this block still win.
+    /// `appearance` fills in a background and text color only when the message did not set them.
+    /// Inline `cid:` images are rewritten to data URLs before the web view loads the document.
+    public static func document(
+        wrapping html: String,
+        appearance: MailPalette.Scheme = .light,
+        inlineImages: [HTMLInlineImage] = []
+    ) -> String {
+        let safe = shortenLongURLText(shortenLongURLAnchors(embedInlineImages(sanitized(html), inlineImages)))
+        let policy = colorPolicy(for: safe, appearance: appearance)
         let head = """
         <meta charset="utf-8">\
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">\
+        <meta name="viewport" content="\(viewport)">\
         <meta http-equiv="Content-Security-Policy" content="\(csp)">\
-        <style>\(stylesheet)</style>
+        <style>\(colorCSS(policy))</style>
         """
         let wrapped: String
         if let range = safe.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
@@ -303,38 +314,47 @@ public enum HTMLDocument {
         return html + style
     }
 
-    /// Last in the document so it wins over an author's `white-space: nowrap` and fixed table width.
+    /// Last in the document. Layout only: it does not repaint the author's colors.
+    /// A wide table shrinks to the phone. Images keep their aspect ratio and cannot grow past
+    /// the message. Anything that still sticks out can be panned (`overflow-x: auto`).
     private static var layoutCSS: String {
         """
-        html, body { max-width: 100% !important; overflow-x: hidden !important; }
-        body, body * { overflow-wrap: anywhere !important; word-wrap: break-word !important; }
-        a, a * { word-break: break-all !important; white-space: normal !important; }
-        table { width: 100% !important; max-width: 100% !important; table-layout: fixed !important; }
-        td, th, div, p, span, pre { max-width: 100% !important; }
+        html, body { max-width: none !important; overflow-x: auto !important; }
+        body { overflow-wrap: anywhere; word-wrap: break-word; }
+        img, picture, video { max-width: 100% !important; height: auto !important; }
+        table { max-width: 100% !important; height: auto !important; }
+        td, th { overflow-wrap: anywhere; word-wrap: break-word; }
         """
+    }
+
+    /// Viewport that fits `content` CSS pixels into the phone, or the normal device width when it already fits.
+    /// `maximum-scale=5` keeps pinch zoom available.
+    public static func viewport(fittingContentWidth content: Double, viewWidth: Double) -> String {
+        guard content > viewWidth + 1, viewWidth > 1 else { return viewport }
+        let width = Int(content.rounded(.up))
+        return "width=\(width), initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes"
     }
 
     private static var csp: String {
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; media-src 'none'; font-src 'none'; connect-src 'none'; script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src 'none'; font-src 'none'; connect-src 'none'; script-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
     }
 
-    private static var stylesheet: String {
-        let lightCard = MailPalette.card(.light).hex
-        let darkCard = MailPalette.card(.dark).hex
-        let lightText = MailPalette.bodyText(.light).hex
-        let darkText = MailPalette.bodyText(.dark).hex
-        let lightLink = MailPalette.accent(.light).hex
-        let darkLink = MailPalette.accent(.dark).hex
-        return """
-        :root { color-scheme: light dark; }
-        html, body { margin: 0; padding: 0; background: \(lightCard); color: \(lightText); font: -apple-system-body; line-height: 1.45; overflow-wrap: anywhere; word-wrap: break-word; }
-        a { color: \(lightLink); }
-        img, picture, video, svg, iframe, object, embed { display: none !important; }
-        @media (prefers-color-scheme: dark) {
-          html, body { background: \(darkCard); color: \(darkText); }
-          a { color: \(darkLink); }
+    private static func colorCSS(_ policy: HTMLColorPolicy) -> String {
+        var body = [
+            "margin: 0",
+            "padding: 0",
+            "font: -apple-system-body",
+            "line-height: 1.45",
+            "overflow-wrap: anywhere",
+            "word-wrap: break-word",
+        ]
+        if let background = policy.background { body.append("background: \(background)") }
+        if let text = policy.text { body.append("color: \(text)") }
+        var css = ":root { color-scheme: \(policy.colorScheme); }\nhtml, body { \(body.joined(separator: "; ")); }\n"
+        if let link = policy.link {
+            css += "a { color: \(link); }\n"
         }
-        """
+        return css
     }
 
     private static func replace(_ text: String, _ pattern: String, _ template: String) -> String {

@@ -362,7 +362,14 @@ export async function ingestRaw(raw: Buffer | string, deps: IngestDeps, options:
   for (const item of parsed.attachments) {
     const key = attachmentKey(id, item.id);
     await deps.blobs.put(key, encodeEnvelope(await sealBytes(item.bytes, deps.publicJwk, attachmentContext(id, item.id))), "application/json");
-    attachments.push({ id: item.id, filename: item.filename, contentType: item.contentType, size: item.size, blobKey: key });
+    attachments.push({
+      id: item.id,
+      filename: item.filename,
+      contentType: item.contentType,
+      size: item.size,
+      blobKey: key,
+      ...(item.contentId ? { contentId: item.contentId } : {}),
+    });
   }
 
   const botCopy = deps.botCopies ? await sealForBot(deps, id, { text: parsed.text, html: parsed.html }, now) : null;

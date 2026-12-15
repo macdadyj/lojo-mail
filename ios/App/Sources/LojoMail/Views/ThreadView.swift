@@ -137,6 +137,7 @@ struct ThreadView: View {
                         onToggle: { toggle(message) },
                         onUnlock: { showKeySetup = true },
                         onAttachment: { attachment, action in Task { await open(attachment, of: message, for: action) } },
+                        loadInlineImages: { await model.inlineImages(for: message) },
                         messageMenu: { messageActions(message) }
                     )
                 }
@@ -524,10 +525,12 @@ struct MessageCard<MessageMenu: View>: View {
     var onToggle: () -> Void
     var onUnlock: () -> Void
     var onAttachment: (AttachmentMeta, AttachmentAction) -> Void
+    var loadInlineImages: () async -> [HTMLInlineImage] = { [] }
     @ViewBuilder var messageMenu: () -> MessageMenu
 
     @State private var pendingLink: GuardedLink?
     @State private var htmlFailed = false
+    @State private var inlineImages: [HTMLInlineImage] = []
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -550,6 +553,9 @@ struct MessageCard<MessageMenu: View>: View {
         }
         .padding(16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .task(id: html ?? "") {
+            inlineImages = await loadInlineImages()
+        }
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Color.primary.opacity(0.05)))
         .confirmationDialog(
             pendingLink?.domain ?? "Open link?",
@@ -616,7 +622,7 @@ struct MessageCard<MessageMenu: View>: View {
         switch bodyState {
         case .opened:
             if let html, !htmlFailed {
-                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, onLink: openHTMLLink) {
+                HTMLMessageView(html: html, plainText: text ?? "", identifier: bodyIdentifier, inlineImages: inlineImages, onLink: openHTMLLink) {
                     htmlFailed = true
                 }
                 messageLinks
