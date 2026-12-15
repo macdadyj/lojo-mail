@@ -87,6 +87,8 @@ final class HTMLFixtureTests: XCTestCase {
 
     func testFitScriptReportsImagesContrastAndEdges() {
         XCTAssertTrue(HTMLDocument.fitScript.contains("maximum-scale=5"))
+        XCTAssertTrue(HTMLDocument.fitScript.contains("scale("))
+        XCTAssertTrue(HTMLDocument.fitScript.contains("lojoFit"))
         XCTAssertTrue(HTMLDocument.fitScript.contains("naturalWidth"))
         XCTAssertTrue(HTMLDocument.fitScript.contains("edge-right"))
         XCTAssertTrue(HTMLDocument.fitScript.contains("contrast"))

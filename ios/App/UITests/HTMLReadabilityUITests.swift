@@ -131,7 +131,8 @@ final class HTMLReadabilityUITests: XCTestCase {
             let ready = latest.contains("ready=1") && latest.contains("contrast=pass")
             let images = field(latest, "images") ?? ""
             let imagesReady = !thread.contains("wide") || (box(images, "hero")?.aspect == "ok" && box(images, "badge")?.aspect == "ok")
-            if ready && imagesReady { return latest }
+            let fitted = !thread.contains("wide") || field(latest, "edges") == "in"
+            if ready && imagesReady && fitted { return latest }
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
         XCTFail("\(appearance) \(thread): metrics not ready. \(latest)")

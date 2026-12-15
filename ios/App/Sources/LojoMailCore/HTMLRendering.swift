@@ -66,16 +66,17 @@ extension HTMLDocument {
       var view = window.innerWidth || doc.clientWidth || 1;
       var width = contentWidth();
       var fitted = 0;
-      if (meta && width > view + 1) {
-        var content = meta.getAttribute('content') || '';
-        var match = content.match(/(?:^|[ ,])width=(\\d+)/);
-        var declared = match ? parseInt(match[1], 10) : 0;
-        if (!(declared > 0 && Math.abs(declared - width) < 3)) {
-          meta.setAttribute('content', 'width=' + Math.ceil(width) + ', initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes');
-          fitted = 1;
-          view = window.innerWidth || view;
-          width = contentWidth();
+      if (body && !doc.dataset.lojoFit && width > view + 2) {
+        var scale = Math.max(0.2, Math.min(1, view / width));
+        doc.dataset.lojoFit = '1';
+        doc.dataset.lojoScale = String(scale);
+        body.style.transformOrigin = '0 0';
+        body.style.transform = 'scale(' + scale + ')';
+        body.style.width = Math.ceil(width) + 'px';
+        if (meta) {
+          meta.setAttribute('content', 'width=device-width, initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes');
         }
+        fitted = 1;
       }
       function rgb(value) {
         var match = String(value).match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([0-9.]+))?/);
@@ -133,21 +134,25 @@ extension HTMLDocument {
         var box = img.getBoundingClientRect();
         images.push({
           id: img.id || img.alt || String(n),
-          w: Math.round(img.clientWidth || box.width || 0),
-          h: Math.round(img.clientHeight || box.height || 0),
+          w: Math.round(box.width || img.clientWidth || 0),
+          h: Math.round(box.height || img.clientHeight || 0),
           nw: img.naturalWidth || 0,
           nh: img.naturalHeight || 0
         });
       }
       var edge = document.getElementById('edge-right');
       var edges = 'na';
+      var viewport = window.visualViewport;
+      var visibleWidth = (viewport && viewport.width) || window.innerWidth || view;
       if (edge) {
         var rect = edge.getBoundingClientRect();
-        edges = (rect.width > 0 && rect.left >= -2 && rect.right <= (window.innerWidth + 2)) ? 'in' : 'out';
+        edges = (rect.width > 0 && rect.left >= -4 && rect.right <= (visibleWidth + 4)) ? 'in' : 'out';
       }
-      var viewport = window.visualViewport;
+      var boxHeight = body ? body.getBoundingClientRect().height : 0;
+      var unscaled = Math.max(body ? body.scrollHeight : 0, doc.scrollHeight || 0);
+      var reportedHeight = doc.dataset.lojoFit === '1' && boxHeight > 1 ? boxHeight : Math.max(boxHeight, unscaled);
       return JSON.stringify({
-        height: Math.ceil(Math.max(body ? body.scrollHeight : 0, doc.scrollHeight || 0)),
+        height: Math.ceil(reportedHeight),
         contentWidth: contentWidth(),
         viewWidth: window.innerWidth || doc.clientWidth || 0,
         scale: viewport ? viewport.scale : 1,

@@ -85,7 +85,7 @@ public enum HTMLMailFixtures {
     """
 
     public static let plainText = """
-    The gate list is on the table.
+    The stall list is on the table.
     Nothing here is markup, and every line stays readable.
     """
 }
