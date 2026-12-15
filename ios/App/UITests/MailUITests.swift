@@ -459,6 +459,119 @@ final class MailUITests: XCTestCase {
         shot(app, "search-empty-undo")
     }
 
+    /// A tap opens that row only. Back returns to the inbox, including inside a grouped card, after a scroll, and after Undo.
+    func testTapOpensTheTappedRowAndBackReturnsToTheInbox() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        assertIndexedRowsOpenThemselves(app)
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate")
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate_camera")
+
+        for _ in 0..<4 { app.swipeUp() }
+        assertIndexedRowsOpenThemselves(app)
+
+        let clear = revealAdaClear(app)
+        clear.tap()
+        let undo = app.buttons["mail.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "Undo did not appear")
+        undo.tap()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 6), "Undo did not restore the tapped row")
+        assertIndexedRowsOpenThemselves(app)
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate")
+        openRowAndReturn(app, identifier: "mail.row.thr_uitest_gate_camera")
+    }
+
+    private func assertIndexedRowsOpenThemselves(_ app: XCUIApplication) {
+        let ids = inboxRowIdentifiers(app)
+        XCTAssertGreaterThanOrEqual(ids.count, 5, "Inbox did not show five conversations, saw \(ids)")
+        let gate = ids.firstIndex(of: "mail.row.thr_uitest_gate")
+        let camera = ids.firstIndex(of: "mail.row.thr_uitest_gate_camera")
+        XCTAssertEqual(camera, (gate ?? -2) + 1, "South gate camera is not the second card in Ada's group: \(ids)")
+        for index in [0, 2, 4] {
+            openRowAndReturn(app, identifier: ids[index])
+        }
+    }
+
+    private func inboxRowIdentifiers(_ app: XCUIApplication) -> [String] {
+        for _ in 0..<6 { app.swipeDown() }
+        var ordered: [String] = []
+        var seen = Set<String>()
+        for _ in 0..<12 {
+            let window = app.windows.firstMatch.frame
+            let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.row.'"))
+            var visible: [(CGFloat, String)] = []
+            for index in 0..<rows.count {
+                let element = rows.element(boundBy: index)
+                let frame = element.frame
+                guard frame.height > 20, frame.width > 40 else { continue }
+                guard frame.minY > window.minY, frame.maxY < window.maxY else { continue }
+                let id = element.identifier
+                guard id.hasPrefix("mail.row.") else { continue }
+                visible.append((frame.minY, id))
+            }
+            visible.sort { $0.0 < $1.0 }
+            for (_, id) in visible where seen.insert(id).inserted {
+                ordered.append(id)
+            }
+            if ordered.count >= 5 { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        return ordered
+    }
+
+    private func openRowAndReturn(_ app: XCUIApplication, identifier: String) {
+        let row = revealRow(app, identifier)
+        XCTAssertTrue(row.waitForExistence(timeout: 6), "\(identifier) is not in the inbox")
+        let threadId = String(identifier.dropFirst("mail.row.".count))
+        let remembered = row.label
+        let spokenValue = row.value as? String
+        row.tap()
+        let thread = app.descendants(matching: .any)["mail.thread.\(threadId)"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 6), "Tap on \(identifier) opened a different conversation")
+        let subject = app.descendants(matching: .any)["mail.thread.subject"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 6), "The opened conversation has no subject")
+        let shown = subject.label
+        if let spokenValue, !spokenValue.isEmpty, spokenValue != remembered {
+            XCTAssertEqual(shown, spokenValue, "Opened subject does not match the tapped row")
+        } else {
+            XCTAssertTrue(remembered.contains(shown), "Opened \(shown), not the row \(identifier)")
+        }
+        let stacked = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.thread.thr_' AND identifier != %@", "mail.thread.\(threadId)"))
+        XCTAssertEqual(stacked.count, 0, "Tap pushed more than the tapped conversation")
+        let back = app.navigationBars.buttons["Inbox"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4), "Back to Inbox is missing")
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 4), "Back did not return to the inbox")
+        XCTAssertTrue(thread.waitForNonExistence(timeout: 4), "Back left \(threadId) on the stack")
+        let extraBars = app.navigationBars.allElementsBoundByIndex.filter { bar in
+            bar.exists && bar.isHittable && bar.identifier != "Inbox"
+        }
+        XCTAssertEqual(extraBars.count, 0, "Back left an extra screen on the stack")
+    }
+
+    private func revealRow(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        func ready() -> XCUIElement? {
+            let row = matching(app, identifier)
+            guard row.exists else { return nil }
+            let window = app.windows.firstMatch.frame
+            let frame = row.frame
+            if frame.height > 20, frame.midY > window.minY + 80, frame.midY < window.maxY - 160 { return row }
+            return nil
+        }
+        if let row = ready() { return row }
+        for _ in 0..<5 {
+            app.swipeDown()
+            if let row = ready() { return row }
+        }
+        for _ in 0..<8 {
+            app.swipeUp()
+            if let row = ready() { return row }
+        }
+        return matching(app, identifier)
+    }
+
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
@@ -717,23 +830,49 @@ final class MailUITests: XCTestCase {
         dismissShareSheet(app)
     }
 
-    /// A short native swipe on the list row reveals Clear group. A full swipe is a separate test.
+    /// A short native swipe on the visible list row reveals Clear group. A full swipe is a separate test.
     private func revealAdaClear(_ app: XCUIApplication) -> XCUIElement {
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<4 {
-            let frame = row.frame
-            if frame.midY < window.maxY - 200, frame.midY > window.minY + 80 { break }
-            if frame.midY >= window.midY { app.swipeUp() } else { app.swipeDown() }
+        func visibleCell() -> XCUIElement? {
+            let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
+            for index in 0..<cells.count {
+                let cell = cells.element(boundBy: index)
+                let frame = cell.frame
+                guard frame.width > 40, frame.height > 40 else { continue }
+                // A cell that only peeks in from above the screen still reports an intersecting frame.
+                guard frame.minY > window.minY + 8, frame.maxY < window.maxY - 24 else { continue }
+                guard frame.midY > window.minY + 40, frame.midY < window.maxY - 80 else { continue }
+                return cell
+            }
+            return nil
         }
-        let cell = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate").firstMatch
-        let target = cell.exists ? cell : row
-        target.swipeLeft()
+        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 8), "Ada's message is not on screen")
+        for _ in 0..<3 { app.swipeDown() }
+        var target = visibleCell()
+        for _ in 0..<6 where target == nil {
+            let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
+            var goUp = true
+            var closest = CGFloat.greatestFiniteMagnitude
+            for index in 0..<cells.count {
+                let frame = cells.element(boundBy: index).frame
+                guard frame.height > 40 else { continue }
+                let distance = abs(frame.midY - window.midY)
+                if distance < closest {
+                    closest = distance
+                    goUp = frame.midY > window.midY
+                }
+            }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goUp ? 0.72 : 0.42))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: goUp ? 0.48 : 0.68))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            target = visibleCell()
+        }
+        let swipeTarget = target ?? matching(app, "mail.row.thr_uitest_gate")
+        swipeTarget.swipeLeft()
         let identified = app.buttons["mail.group.clear.2026-10-15-ada-at-example-com"]
         if identified.waitForExistence(timeout: 2) { return identified }
-        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        let start = swipeTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = swipeTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
         start.press(forDuration: 0.15, thenDragTo: end)
         if identified.waitForExistence(timeout: 3) { return identified }
         let labeled = app.buttons["Clear group"].firstMatch
