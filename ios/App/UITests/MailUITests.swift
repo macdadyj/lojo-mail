@@ -835,17 +835,19 @@ final class MailUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         func visibleCell() -> XCUIElement? {
             let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
-            var overlapping: XCUIElement?
             for index in 0..<cells.count {
                 let cell = cells.element(boundBy: index)
                 let frame = cell.frame
                 guard frame.width > 40, frame.height > 40 else { continue }
-                if frame.minY > window.minY + 20, frame.maxY < window.maxY - 40 { return cell }
-                if frame.intersects(window) { overlapping = cell }
+                // A cell that only peeks in from above the screen still reports an intersecting frame.
+                guard frame.minY > window.minY + 8, frame.maxY < window.maxY - 24 else { continue }
+                guard frame.midY > window.minY + 40, frame.midY < window.maxY - 80 else { continue }
+                return cell
             }
-            return overlapping
+            return nil
         }
         XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 8), "Ada's message is not on screen")
+        for _ in 0..<3 { app.swipeDown() }
         var target = visibleCell()
         for _ in 0..<6 where target == nil {
             let cells = app.cells.containing(.button, identifier: "mail.row.thr_uitest_gate")
