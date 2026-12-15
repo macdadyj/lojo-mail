@@ -11,6 +11,39 @@ function fixture(name: string): Buffer {
   return readFileSync(new URL(`../../../../fixtures/emails/${name}`, import.meta.url));
 }
 
+test("keeps an inline image content id for cid: sources", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const raw = [
+    "From: Market <market@harbor.example>",
+    "To: reader@example.com",
+    "Subject: Harbor",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/related; boundary="bound"',
+    "",
+    "--bound",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    '<p>Harbor</p><img src="cid:badge@fixture.example" alt="Market badge">',
+    "--bound",
+    "Content-Type: image/png",
+    "Content-Transfer-Encoding: base64",
+    'Content-Disposition: inline; filename="badge.png"',
+    "Content-ID: <badge@fixture.example>",
+    "",
+    png.toString("base64"),
+    "--bound--",
+    "",
+  ].join("\r\n");
+  const message = await parseMime(raw);
+  assert.equal(message.attachments.length, 1);
+  assert.equal(message.attachments[0]?.contentId, "badge@fixture.example");
+  assert.equal(message.attachments[0]?.contentType, "image/png");
+  assert.match(message.html, /data:image\/png;base64,/);
+});
+
 test("parses a personal message, html, attachments, and armored pgp", async () => {
   const personal = await parseMime(fixture("personal.eml"));
   assert.equal(personal.rfcMessageId, "lease-1@example.com");

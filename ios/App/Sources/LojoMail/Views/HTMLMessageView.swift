@@ -3,12 +3,13 @@ import SwiftUI
 import UIKit
 @preconcurrency import WebKit
 
-/// HTML mail inside the message scroll view. JavaScript is off, remote images and other
-/// subresources are blocked, and a tapped link is handed to the reader before it can leave the app.
+/// HTML mail inside the message scroll view. JavaScript in the message stays off.
+/// Remote https images and inline cid pictures are shown. A tapped link is handed to the reader.
 struct HTMLMessageView: View {
     var html: String
     var plainText: String
     var identifier: String
+    var inlineImages: [HTMLInlineImage] = []
     var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
 
@@ -29,6 +30,7 @@ struct HTMLMessageView: View {
             scheme: paletteScheme,
             plainText: plainText,
             identifier: identifier,
+            inlineImages: inlineImages,
             height: $height,
             onLink: onLink,
             onFailure: onFailure
@@ -39,11 +41,37 @@ struct HTMLMessageView: View {
     }
 }
 
+private final class HTMLHostView: UIView {
+    let webView: WKWebView
+    let metrics = UILabel()
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        metrics.isUserInteractionEnabled = false
+        metrics.font = .systemFont(ofSize: 1)
+        metrics.textColor = .clear
+        metrics.numberOfLines = 1
+        addSubview(webView)
+        addSubview(metrics)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        webView.frame = bounds
+        metrics.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+    }
+}
+
 private struct HTMLWebRepresentable: UIViewRepresentable {
     var html: String
     var scheme: MailPalette.Scheme
     var plainText: String
     var identifier: String
+    var inlineImages: [HTMLInlineImage]
     @Binding var height: CGFloat
     var onLink: (URL, Bool) -> Void
     var onFailure: () -> Void
@@ -52,38 +80,42 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         Coordinator(height: $height, onLink: onLink, onFailure: onFailure)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> HTMLHostView {
         let preferences = WKWebpagePreferences()
         preferences.allowsContentJavaScript = false
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences = preferences
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.isScrollEnabled = false
-        view.scrollView.bounces = false
-        view.scrollView.alwaysBounceHorizontal = false
-        view.scrollView.alwaysBounceVertical = false
-        view.scrollView.showsHorizontalScrollIndicator = false
-        view.scrollView.showsVerticalScrollIndicator = false
-        view.scrollView.isDirectionalLockEnabled = true
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.scrollView.backgroundColor = .clear
-        view.clipsToBounds = true
-        view.allowsLinkPreview = false
-        // A label on the web view is what UI tests and VoiceOver read. Leaving it as a
-        // container (not a single accessibility element) keeps the WebKit element type.
-        view.isAccessibilityElement = false
-        view.accessibilityLabel = "Loading message"
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        return view
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = true
+        webView.scrollView.bounces = true
+        webView.scrollView.bouncesZoom = true
+        webView.scrollView.alwaysBounceHorizontal = false
+        webView.scrollView.alwaysBounceVertical = false
+        webView.scrollView.showsHorizontalScrollIndicator = true
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.isDirectionalLockEnabled = true
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = true
+        webView.clipsToBounds = true
+        webView.allowsLinkPreview = false
+        webView.isAccessibilityElement = false
+        webView.accessibilityLabel = "Loading message"
+        webView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        webView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let host = HTMLHostView(webView: webView)
+        host.clipsToBounds = true
+        host.backgroundColor = .clear
+        context.coordinator.startObserving(webView)
+        return host
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: HTMLHostView, context: Context) -> CGSize? {
         guard let width = Self.proposedWidth(proposal, fallback: uiView.bounds.width) else { return nil }
         let height = max(context.coordinator.height.wrappedValue, 1)
         return CGSize(width: width, height: height)
@@ -97,11 +129,16 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         return nil
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ host: HTMLHostView, context: Context) {
+        let view = host.webView
         context.coordinator.height = $height
         context.coordinator.onLink = onLink
         context.coordinator.onFailure = onFailure
         context.coordinator.plainText = plainText
+        context.coordinator.metricsLabel = host.metrics
+        context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
+        host.metrics.isAccessibilityElement = context.coordinator.uiTest
+        host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
         let spoken = MessageLinks.spokenText(plainText)
@@ -109,17 +146,19 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             view.accessibilityLabel = spoken
             view.accessibilityValue = spoken
         }
-        let key = "\(scheme.rawValue)\n\(html)"
+        let imageKey = inlineImages.map { "\($0.contentId):\($0.base64.count)" }.joined(separator: "|")
+        let key = "\(scheme.rawValue)\n\(imageKey)\n\(html)"
         if view.bounds.width > 1,
            context.coordinator.loadedKey == key,
            abs(view.bounds.width - context.coordinator.measuredWidth) > 1 {
             context.coordinator.measuredWidth = view.bounds.width
-            Task { await context.coordinator.measure(view) }
+            context.coordinator.scheduleMeasure(view)
         }
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
+        context.coordinator.refits = 0
         context.coordinator.allowedDocumentLoad = false
-        let document = HTMLDocument.document(wrapping: html)
+        let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         let coordinator = context.coordinator
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: HTMLDocument.ruleListIdentifier,
@@ -136,11 +175,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ host: HTMLHostView, coordinator: Coordinator) {
+        coordinator.stopObserving()
+    }
+
     private var interfaceStyle: UIUserInterfaceStyle {
-        switch scheme {
-        case .light: .light
-        case .dark: .dark
-        }
+        let policy = HTMLDocument.colorPolicy(for: html, appearance: scheme)
+        return policy.prefersDarkInterface ? .dark : .light
     }
 
     @MainActor
@@ -152,11 +193,50 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var loadedKey: String?
         var allowedDocumentLoad = false
         var measuredWidth: CGFloat = 0
+        var refits = 0
+        var uiTest = false
+        weak var metricsLabel: UILabel?
+        private weak var webView: WKWebView?
+        private var observing = false
+        private var measureTask: Task<Void, Never>?
+        private var lastJSON: [String: Any]?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
             self.onLink = onLink
             self.onFailure = onFailure
+        }
+
+        func startObserving(_ webView: WKWebView) {
+            guard !observing else { return }
+            self.webView = webView
+            webView.scrollView.addObserver(self, forKeyPath: "contentSize", options: .new, context: nil)
+            webView.scrollView.addObserver(self, forKeyPath: "contentOffset", options: .new, context: nil)
+            observing = true
+        }
+
+        func stopObserving() {
+            guard observing, let webView else { return }
+            webView.scrollView.removeObserver(self, forKeyPath: "contentSize")
+            webView.scrollView.removeObserver(self, forKeyPath: "contentOffset")
+            observing = false
+        }
+
+        nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+            let key = keyPath
+            Task { @MainActor in
+                guard key == "contentSize" || key == "contentOffset", let webView = self.webView else { return }
+                self.scheduleMeasure(webView)
+            }
+        }
+
+        func scheduleMeasure(_ webView: WKWebView) {
+            measureTask?.cancel()
+            measureTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard !Task.isCancelled else { return }
+                await measure(webView)
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -179,7 +259,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            Task { await measure(webView) }
+            scheduleMeasure(webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -193,14 +273,18 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
-            let heightValue = try? await webView.evaluateJavaScript(
-                "Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight))"
-            )
+            if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
+                let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
+                publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
+                return
+            }
+            let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
+            let json = Self.object(value)
             let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
-            if let measured = Self.points(heightValue), measured > 1 {
-                height.wrappedValue = measured
+            if let measured = Self.points(json?["height"]), measured > 1 {
+                applyHeight(measured, webView: webView)
             } else if webView.scrollView.contentSize.height > 1 {
-                height.wrappedValue = webView.scrollView.contentSize.height
+                applyHeight(webView.scrollView.contentSize.height, webView: webView)
             }
             let rendered = (textValue as? String)?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
@@ -210,7 +294,81 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 webView.accessibilityLabel = label
                 webView.accessibilityValue = label
             }
+            lastJSON = json ?? lastJSON
+            publish(lastJSON, webView: webView, keepImages: false)
             measuredWidth = webView.bounds.width
+            let fitted = Self.points(json?["fitted"]) ?? 0
+            if fitted >= 1, refits < 3 {
+                refits += 1
+                scheduleMeasure(webView)
+            }
+        }
+
+        private func applyHeight(_ measured: CGFloat, webView: WKWebView) {
+            guard abs(webView.scrollView.zoomScale - 1) < 0.05 else { return }
+            guard abs(measured - height.wrappedValue) > 1 else { return }
+            height.wrappedValue = measured
+        }
+
+        private func publish(_ json: [String: Any]?, webView: WKWebView, keepImages: Bool) {
+            guard uiTest, let metricsLabel else { return }
+            let scriptZoom = Self.points(json?["scale"]) ?? 1
+            let zoom = max(webView.scrollView.zoomScale, scriptZoom)
+            let scriptOffset = Self.points(json?["offsetLeft"]) ?? 0
+            let offsetX = max(webView.scrollView.contentOffset.x, scriptOffset)
+            let contentW = webView.scrollView.contentSize.width
+            let boundsW = webView.scrollView.bounds.width
+            let horizontal = contentW > boundsW + 2 ? "scroll" : "fit"
+            let contrast = (json?["contrast"] as? String) ?? (lastJSON?["contrast"] as? String) ?? "pending"
+            let edges = (json?["edges"] as? String) ?? (lastJSON?["edges"] as? String) ?? "na"
+            let images = Self.imageSummary(keepImages ? lastJSON?["images"] : json?["images"])
+            let viewWidth = Self.points(json?["viewWidth"]) ?? boundsW
+            let line = String(
+                format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f images=%@",
+                horizontal, zoom, offsetX, contrast, edges, viewWidth, images
+            )
+            metricsLabel.accessibilityLabel = line
+        }
+
+        private static func imageSummary(_ value: Any?) -> String {
+            let list: [[String: Any]]
+            if let typed = value as? [[String: Any]] {
+                list = typed
+            } else if let raw = value as? [Any] {
+                list = raw.compactMap { $0 as? [String: Any] }
+            } else {
+                list = []
+            }
+            guard !list.isEmpty else { return "-" }
+            return list.map { item in
+                let id = item["id"] as? String ?? "?"
+                let w = Int(points(item["w"]) ?? 0)
+                let h = Int(points(item["h"]) ?? 0)
+                let nw = points(item["nw"]) ?? 0
+                let nh = points(item["nh"]) ?? 0
+                let aspect: String
+                if nw > 0, nh > 0, w > 0, h > 0 {
+                    let expected = nw / nh
+                    let actual = Double(w) / Double(h)
+                    aspect = abs(actual - expected) < 0.15 ? "ok" : "bad"
+                } else {
+                    aspect = "wait"
+                }
+                return "\(id):\(w)x\(h):\(aspect)"
+            }.joined(separator: ",")
+        }
+
+        private static func object(_ value: Any?) -> [String: Any]? {
+            let data: Data?
+            if let text = value as? String {
+                data = Data(text.utf8)
+            } else if let text = value as? NSString {
+                data = Data((text as String).utf8)
+            } else {
+                data = nil
+            }
+            guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return json
         }
 
         private static func kind(_ type: WKNavigationType) -> HTMLNavigation.Kind {

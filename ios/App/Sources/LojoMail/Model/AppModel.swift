@@ -742,6 +742,29 @@ final class AppModel {
         return HTMLBody.plainText(text: body.text, html: body.html)
     }
 
+    /// Inline pictures referenced as `cid:` once their bytes are on the phone.
+    func inlineImages(for message: Message) async -> [HTMLInlineImage] {
+        guard let html = bodyHTML(message), html.lowercased().contains("cid:") else { return [] }
+        let source = html.lowercased()
+        var images: [HTMLInlineImage] = []
+        for attachment in message.attachments {
+            guard let contentId = attachment.contentId?.trimmingCharacters(in: CharacterSet(charactersIn: "<> \n\r\t")),
+                  !contentId.isEmpty,
+                  source.contains("cid:\(contentId.lowercased())")
+            else { continue }
+            let type = attachment.contentType.split(separator: ";", maxSplits: 1).first
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+            guard type.hasPrefix("image/"), !type.contains("svg") else { continue }
+            do {
+                let data = try await attachmentData(attachment, of: message)
+                images.append(HTMLInlineImage(contentId: contentId, contentType: type, base64: data.base64EncodedString()))
+            } catch {
+                continue
+            }
+        }
+        return images
+    }
+
     /// HTML to draw for an opened message. Nil keeps the plain-text reader.
     func bodyHTML(_ message: Message) -> String? {
         guard case .opened(let body) = bodies[message.id] else { return nil }

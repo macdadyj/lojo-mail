@@ -62,6 +62,8 @@ public struct AttachmentMeta: Codable, Sendable, Hashable, Identifiable {
     public var filename: String
     public var contentType: String
     public var size: Int
+    /// Content-ID without brackets, when the part was inline (`cid:` in the HTML). Older messages omit it.
+    public var contentId: String? = nil
 }
 
 public struct AiPublic: Codable, Sendable, Hashable {
