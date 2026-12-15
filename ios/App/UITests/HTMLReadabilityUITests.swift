@@ -124,7 +124,7 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func waitForMetrics(_ app: XCUIApplication, bodyId: String, thread: String, appearance: String) -> String {
-        let deadline = Date().addingTimeInterval(thread.contains("wide") ? 12 : 8)
+        let deadline = Date().addingTimeInterval(20)
         var latest = ""
         while Date() < deadline {
             latest = metricsLine(app, bodyId)

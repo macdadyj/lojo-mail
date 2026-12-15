@@ -66,16 +66,9 @@ extension HTMLDocument {
       var view = window.innerWidth || doc.clientWidth || 1;
       var width = contentWidth();
       var fitted = 0;
-      if (body && !doc.dataset.lojoFit && width > view + 2) {
-        var scale = Math.max(0.2, Math.min(1, view / width));
+      if (meta && !doc.dataset.lojoFit && width > view + 8) {
         doc.dataset.lojoFit = '1';
-        doc.dataset.lojoScale = String(scale);
-        body.style.transformOrigin = '0 0';
-        body.style.transform = 'scale(' + scale + ')';
-        body.style.width = Math.ceil(width) + 'px';
-        if (meta) {
-          meta.setAttribute('content', 'width=device-width, initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes');
-        }
+        meta.setAttribute('content', 'width=' + Math.ceil(width) + ', initial-scale=1, minimum-scale=0.2, maximum-scale=5, user-scalable=yes');
         fitted = 1;
       }
       function rgb(value) {
@@ -150,9 +143,8 @@ extension HTMLDocument {
       }
       var boxHeight = body ? body.getBoundingClientRect().height : 0;
       var unscaled = Math.max(body ? body.scrollHeight : 0, doc.scrollHeight || 0);
-      var reportedHeight = doc.dataset.lojoFit === '1' && boxHeight > 1 ? boxHeight : Math.max(boxHeight, unscaled);
       return JSON.stringify({
-        height: Math.ceil(reportedHeight),
+        height: Math.ceil(Math.max(boxHeight, unscaled)),
         contentWidth: contentWidth(),
         viewWidth: window.innerWidth || doc.clientWidth || 0,
         scale: viewport ? viewport.scale : 1,

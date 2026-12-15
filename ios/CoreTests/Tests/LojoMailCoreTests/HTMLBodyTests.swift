@@ -107,7 +107,7 @@ final class HTMLBodyTests: XCTestCase {
         XCTAssertTrue(document.contains("%3D"))
         XCTAssertTrue(document.contains("id=\"lojo-layout\""))
         XCTAssertTrue(document.contains("overflow-x: auto !important"))
-        XCTAssertTrue(document.contains("table { max-width: 100% !important;"))
+        XCTAssertTrue(document.contains("table { width: auto !important; max-width: 100% !important; }"))
         XCTAssertFalse(document.contains("overflow-x: hidden"))
         XCTAssertFalse(document.contains("table-layout: fixed"))
         XCTAssertTrue(document.contains("maximum-scale=5"))

@@ -315,15 +315,15 @@ public enum HTMLDocument {
     }
 
     /// Last in the document. Layout only: it does not repaint the author's colors.
-    /// A wide table shrinks to the phone. Images keep their aspect ratio and cannot grow past
-    /// the message. Anything that still sticks out can be panned (`overflow-x: auto`).
+    /// `width: auto` beats a fixed HTML width, then `max-width` keeps the sheet on the phone.
+    /// Images keep their aspect ratio. Anything that still sticks out can be panned.
     private static var layoutCSS: String {
         """
-        html, body { max-width: none !important; overflow-x: auto !important; }
+        html, body { max-width: 100% !important; overflow-x: auto !important; }
         body { overflow-wrap: anywhere; word-wrap: break-word; }
-        img, picture, video { max-width: 100% !important; height: auto !important; }
-        table { max-width: 100% !important; height: auto !important; }
-        td, th { overflow-wrap: anywhere; word-wrap: break-word; }
+        img, picture, video { width: auto !important; max-width: 100% !important; height: auto !important; }
+        table { width: auto !important; max-width: 100% !important; }
+        td, th { max-width: 100% !important; overflow-wrap: anywhere; word-wrap: break-word; }
         """
     }
 
