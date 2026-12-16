@@ -337,9 +337,11 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(build.label.contains("build"), "unexpected build line: \(build.label)")
         shot(app, "after-settings")
 
-        XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
-        app.buttons["settings.approval-queue"].tap()
-        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
+        let queue = app.buttons["settings.approval-queue"]
+        XCTAssertTrue(revealUp(queue, in: app), "Approval queue row is missing")
+        XCTAssertTrue(settleOnScreen(queue, in: app, searchDown: false), "Approval queue row is missing")
+        queue.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6), "Approval queue did not open")
         app.buttons["review.done"].tap()
 
         XCTAssertTrue(reveal(app.buttons["Blocked"], in: app))
@@ -664,15 +666,10 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        let row = app.descendants(matching: .any)["mail.row.thr_uitest_nextdoor_html_verified"]
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {
@@ -945,6 +942,43 @@ final class MailUITests: XCTestCase {
     @discardableResult
     private func revealUp(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) -> Bool {
         scroll(element, in: app, swipes: swipes, down: true)
+    }
+
+    /// Moves `element` into the open area between the navigation bar and the dock.
+    /// A full swipe throws a lazy row out of the accessibility tree; reading its frame then fails the test.
+    /// A short drag keeps the same clearance the assertions already require.
+    /// `searchDown` is the direction to look when the row is not in the tree yet.
+    @discardableResult
+    private func settleOnScreen(_ element: XCUIElement, in app: XCUIApplication, searchDown: Bool, moves: Int = 8) -> Bool {
+        var lookDown = searchDown
+        var seen = false
+        for _ in 0..<moves {
+            guard element.waitForExistence(timeout: 1) else {
+                if seen { lookDown.toggle() }
+                nudge(app, up: lookDown)
+                continue
+            }
+            seen = true
+            let window = app.windows.firstMatch.frame
+            let frame = element.frame
+            let top = window.minY + 64
+            let bottom = window.maxY - 140
+            if frame.height > 20, frame.minY > top, frame.maxY < bottom, element.isHittable {
+                return true
+            }
+            lookDown = frame.minY > top
+            nudge(app, up: lookDown)
+        }
+        return false
+    }
+
+    /// A short drag. `up` reveals content lower on the screen.
+    private func nudge(_ app: XCUIApplication, up: Bool) {
+        let startY: CGFloat = up ? 0.72 : 0.40
+        let endY: CGFloat = up ? 0.48 : 0.64
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     private func hasLabel(_ app: XCUIApplication, _ label: String) -> Bool {
