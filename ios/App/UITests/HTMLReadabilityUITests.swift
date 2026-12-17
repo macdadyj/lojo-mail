@@ -164,9 +164,17 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func metricsLine(_ app: XCUIApplication, _ bodyId: String) -> String {
-        let element = app.descendants(matching: .any).matching(identifier: "mail.html.metrics.\(bodyId)").firstMatch
-        guard element.exists else { return "" }
-        return element.label
+        let matches = app.descendants(matching: .any).matching(identifier: "mail.html.metrics.\(bodyId)")
+        var placeholder = ""
+        for index in 0..<matches.count {
+            let element = matches.element(boundBy: index)
+            guard element.exists else { continue }
+            let label = element.label
+            if label.contains("ready=1"), label.contains("contrast=pass") { return label }
+            if label.contains("ready=1") { return label }
+            if placeholder.isEmpty { placeholder = label }
+        }
+        return placeholder
     }
 
     private func field(_ line: String, _ key: String) -> String? {

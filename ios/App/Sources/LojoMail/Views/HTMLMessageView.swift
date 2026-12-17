@@ -72,6 +72,10 @@ private final class HTMLHostView: UIView {
 }
 
 private struct HTMLWebRepresentable: UIViewRepresentable {
+    /// The content-rule compile is async. Waiting on it for every message leaves the
+    /// metrics strip at its placeholder when the callback is slow.
+    private static var cachedRuleList: WKContentRuleList?
+
     var html: String
     var scheme: MailPalette.Scheme
     var plainText: String
@@ -172,6 +176,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.allowedDocumentLoad = false
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         let coordinator = context.coordinator
+        if let list = Self.cachedRuleList {
+            view.configuration.userContentController.removeAllContentRuleLists()
+            view.configuration.userContentController.add(list)
+            view.loadHTMLString(document, baseURL: nil)
+            return
+        }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: HTMLDocument.ruleListIdentifier,
             encodedContentRuleList: HTMLDocument.contentRuleList
@@ -179,6 +189,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             Task { @MainActor in
                 guard coordinator.loadedKey == key else { return }
                 if let list {
+                    Self.cachedRuleList = list
                     view.configuration.userContentController.removeAllContentRuleLists()
                     view.configuration.userContentController.add(list)
                 }
