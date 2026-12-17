@@ -524,12 +524,13 @@ final class MailUITests: XCTestCase {
     }
 
     private func openRowAndReturn(_ app: XCUIApplication, identifier: String) {
-        let row = revealRow(app, identifier)
-        XCTAssertTrue(row.waitForExistence(timeout: 6), "\(identifier) is not in the inbox")
+        let row = app.buttons.matching(identifier: identifier).firstMatch
+        XCTAssertTrue(reveal(row, in: app, swipes: 8), "\(identifier) is not in the inbox")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "\(identifier) is not in the inbox")
         let threadId = String(identifier.dropFirst("mail.row.".count))
         let remembered = row.label
         let spokenValue = row.value as? String
-        row.tap()
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let thread = app.descendants(matching: .any)["mail.thread.\(threadId)"]
         XCTAssertTrue(thread.waitForExistence(timeout: 6), "Tap on \(identifier) opened a different conversation")
         let subject = app.descendants(matching: .any)["mail.thread.subject"]
@@ -551,27 +552,6 @@ final class MailUITests: XCTestCase {
             bar.exists && bar.isHittable && bar.identifier != "Inbox"
         }
         XCTAssertEqual(extraBars.count, 0, "Back left an extra screen on the stack")
-    }
-
-    private func revealRow(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        func ready() -> XCUIElement? {
-            let row = matching(app, identifier)
-            guard row.exists else { return nil }
-            let window = app.windows.firstMatch.frame
-            let frame = row.frame
-            if frame.height > 20, frame.midY > window.minY + 80, frame.midY < window.maxY - 160 { return row }
-            return nil
-        }
-        if let row = ready() { return row }
-        for _ in 0..<5 {
-            app.swipeDown()
-            if let row = ready() { return row }
-        }
-        for _ in 0..<8 {
-            app.swipeUp()
-            if let row = ready() { return row }
-        }
-        return matching(app, identifier)
     }
 
     func testFullSwipeArchivesTheGroup() {
