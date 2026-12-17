@@ -824,7 +824,8 @@ final class MailUITests: XCTestCase {
             }
             return nil
         }
-        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let gate = app.descendants(matching: .any).matching(identifier: "mail.row.thr_uitest_gate").firstMatch
+        XCTAssertTrue(findEitherWay(gate, in: app), "Ada's message is not on screen")
         for _ in 0..<3 { app.swipeDown() }
         var target = visibleCell()
         for _ in 0..<6 where target == nil {

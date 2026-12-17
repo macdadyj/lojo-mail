@@ -214,6 +214,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private weak var webView: WKWebView?
         private var observing = false
         private var measureTask: Task<Void, Never>?
+        private var measureGeneration = 0
         private var lastJSON: [String: Any]?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
@@ -248,16 +249,21 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         func noteWidth(_ width: CGFloat) {
             guard uiTest, width > 1, let webView else { return }
             if lastContrast == "pass", abs(width - measuredWidth) <= 1 { return }
-            if Date().timeIntervalSince(lastMeasureAt) < 0.25 { return }
+            // Layout runs many times a second. Cancelling the queued measure
+            // here means it never starts, and the test stays on ready=0.
+            if measureTask != nil { return }
             scheduleMeasure(webView)
         }
 
         func scheduleMeasure(_ webView: WKWebView) {
+            measureGeneration += 1
+            let generation = measureGeneration
             measureTask?.cancel()
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == measureGeneration else { return }
                 await measure(webView)
+                if generation == measureGeneration { measureTask = nil }
             }
         }
 
