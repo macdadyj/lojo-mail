@@ -214,7 +214,6 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private weak var webView: WKWebView?
         private var observing = false
         private var measureTask: Task<Void, Never>?
-        private var measureGeneration = 0
         private var lastJSON: [String: Any]?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
@@ -256,14 +255,17 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func scheduleMeasure(_ webView: WKWebView) {
-            measureGeneration += 1
-            let generation = measureGeneration
-            measureTask?.cancel()
+            // Content size changes every frame while the page lays out. Cancelling
+            // the queued measure on each of those changes means it never runs.
+            if measureTask != nil { return }
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled, generation == measureGeneration else { return }
+                guard !Task.isCancelled else {
+                    measureTask = nil
+                    return
+                }
                 await measure(webView)
-                if generation == measureGeneration { measureTask = nil }
+                measureTask = nil
             }
         }
 
