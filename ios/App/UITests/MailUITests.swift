@@ -666,7 +666,7 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = app.descendants(matching: .any)["mail.row.thr_uitest_nextdoor_html_verified"]
+        let row = app.buttons.matching(identifier: "mail.row.thr_uitest_nextdoor_html_verified").firstMatch
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
         XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
