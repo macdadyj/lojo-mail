@@ -103,12 +103,14 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func open(_ app: XCUIApplication, thread: String) {
-        let identifier = "mail.row.\(thread)"
+        let row = app.descendants(matching: .any).matching(identifier: "mail.row.\(thread)").firstMatch
         for _ in 0..<16 {
-            let row = matching(app, identifier)
-            if row.exists, row.isHittable {
+            if row.waitForExistence(timeout: 1), row.isHittable {
                 row.tap()
-                XCTAssertTrue(app.descendants(matching: .any)["mail.thread.\(thread)"].waitForExistence(timeout: 6), "\(thread) did not open")
+                XCTAssertTrue(
+                    app.descendants(matching: .any).matching(identifier: "mail.thread.\(thread)").firstMatch.waitForExistence(timeout: 6),
+                    "\(thread) did not open"
+                )
                 return
             }
             app.swipeUp()
@@ -162,7 +164,7 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func metricsLine(_ app: XCUIApplication, _ bodyId: String) -> String {
-        let element = app.descendants(matching: .any)["mail.html.metrics.\(bodyId)"]
+        let element = app.descendants(matching: .any).matching(identifier: "mail.html.metrics.\(bodyId)").firstMatch
         guard element.exists else { return "" }
         return element.label
     }
@@ -192,15 +194,6 @@ final class HTMLReadabilityUITests: XCTestCase {
         app.launchArguments = ["-LojoMailUITest", "-lojoAppearance", appearance]
         app.launch()
         return app
-    }
-
-    private func matching(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        let matches = app.descendants(matching: .any).matching(identifier: identifier)
-        for index in 0..<matches.count {
-            let element = matches.element(boundBy: index)
-            if element.isHittable { return element }
-        }
-        return matches.firstMatch
     }
 
     @discardableResult

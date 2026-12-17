@@ -557,8 +557,9 @@ final class MailUITests: XCTestCase {
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let row = app.descendants(matching: .any).matching(identifier: "mail.row.thr_uitest_gate").firstMatch
+        XCTAssertTrue(findEitherWay(row, in: app), "Ada's message is not on screen")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "Ada's message is not on screen")
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)

@@ -41,7 +41,18 @@ defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 mkdir -p build/phone-ui-screenshots
 export LOJO_UI_SCREENSHOTS="${ROOT}/build/phone-ui-screenshots"
 UDID="$(pick_iphone small)"
+LARGE="$(pick_iphone large)"
 export LOJO_UI_DEVICE=small
+
+# The first xcodebuild launch times out when SpringBoard is still coming up.
+boot_simulator() {
+  xcrun simctl boot "$1" || true
+  xcrun simctl bootstatus "$1" -b
+}
+boot_simulator "${UDID}"
+if [[ "${LARGE}" != "${UDID}" ]]; then
+  boot_simulator "${LARGE}"
+fi
 run_phone() {
   xcodebuild test \
     -project LojoMail.xcodeproj \
@@ -69,7 +80,6 @@ if [[ "${status}" -ne 0 ]]; then
   run_phone
 fi
 
-LARGE="$(pick_iphone large)"
 if [[ "${LARGE}" != "${UDID}" ]]; then
   echo "Reading HTML fixtures again on the large phone."
   export LOJO_UI_DEVICE=large
