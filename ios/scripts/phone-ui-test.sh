@@ -42,6 +42,15 @@ mkdir -p build/phone-ui-screenshots
 export LOJO_UI_SCREENSHOTS="${ROOT}/build/phone-ui-screenshots"
 UDID="$(pick_iphone small)"
 export LOJO_UI_DEVICE=small
+
+# The first xcodebuild launch times out when SpringBoard is still coming up.
+# Boot only the phone under test. A second simulator booted an hour early
+# disappears from xcodebuild's destination list.
+boot_simulator() {
+  xcrun simctl boot "$1" || true
+  xcrun simctl bootstatus "$1" -b
+}
+boot_simulator "${UDID}"
 run_phone() {
   xcodebuild test \
     -project LojoMail.xcodeproj \
@@ -72,6 +81,7 @@ fi
 LARGE="$(pick_iphone large)"
 if [[ "${LARGE}" != "${UDID}" ]]; then
   echo "Reading HTML fixtures again on the large phone."
+  boot_simulator "${LARGE}"
   export LOJO_UI_DEVICE=large
   xcodebuild test \
     -project LojoMail.xcodeproj \

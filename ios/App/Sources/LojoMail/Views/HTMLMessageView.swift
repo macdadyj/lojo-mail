@@ -44,6 +44,7 @@ struct HTMLMessageView: View {
 private final class HTMLHostView: UIView {
     let webView: WKWebView
     let metrics = UILabel()
+    var onLayout: ((CGFloat) -> Void)?
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -62,11 +63,19 @@ private final class HTMLHostView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         webView.frame = bounds
-        metrics.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+        // A 4pt label is dropped from the accessibility tree, and on a tall phone
+        // it sits above the visible part of the message. Keep a strip the tree can see.
+        let strip = min(max(bounds.height, 44), 44)
+        metrics.frame = CGRect(x: 0, y: 0, width: max(bounds.width, 44), height: strip)
+        onLayout?(bounds.width)
     }
 }
 
 private struct HTMLWebRepresentable: UIViewRepresentable {
+    /// The content-rule compile is async. Waiting on it for every message leaves the
+    /// metrics strip at its placeholder when the callback is slow.
+    private static var cachedRuleList: WKContentRuleList?
+
     var html: String
     var scheme: MailPalette.Scheme
     var plainText: String
@@ -111,7 +120,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         let host = HTMLHostView(webView: webView)
         host.clipsToBounds = true
         host.backgroundColor = .clear
-        context.coordinator.startObserving(webView)
+        let coordinator = context.coordinator
+        host.onLayout = { [weak coordinator] width in
+            coordinator?.noteWidth(width)
+        }
+        coordinator.startObserving(webView)
         return host
     }
 
@@ -139,6 +152,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
+        if context.coordinator.uiTest, host.metrics.accessibilityLabel == nil {
+            host.metrics.accessibilityLabel = "ready=0 contrast=pending"
+        }
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
         let spoken = MessageLinks.spokenText(plainText)
@@ -160,6 +176,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.allowedDocumentLoad = false
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         let coordinator = context.coordinator
+        if let list = Self.cachedRuleList {
+            view.configuration.userContentController.removeAllContentRuleLists()
+            view.configuration.userContentController.add(list)
+            view.loadHTMLString(document, baseURL: nil)
+            return
+        }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: HTMLDocument.ruleListIdentifier,
             encodedContentRuleList: HTMLDocument.contentRuleList
@@ -167,6 +189,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             Task { @MainActor in
                 guard coordinator.loadedKey == key else { return }
                 if let list {
+                    Self.cachedRuleList = list
                     view.configuration.userContentController.removeAllContentRuleLists()
                     view.configuration.userContentController.add(list)
                 }
@@ -176,6 +199,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ host: HTMLHostView, coordinator: Coordinator) {
+        host.onLayout = nil
         coordinator.stopObserving()
     }
 
@@ -195,6 +219,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var measuredWidth: CGFloat = 0
         var refits = 0
         var uiTest = false
+        var lastContrast = "pending"
+        private var lastMeasureAt = Date.distantPast
         weak var metricsLabel: UILabel?
         private weak var webView: WKWebView?
         private var observing = false
@@ -230,12 +256,27 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
         }
 
+        func noteWidth(_ width: CGFloat) {
+            guard uiTest, width > 1, let webView else { return }
+            if lastContrast == "pass", abs(width - measuredWidth) <= 1 { return }
+            // Layout runs many times a second. Cancelling the queued measure
+            // here means it never starts, and the test stays on ready=0.
+            if measureTask != nil { return }
+            scheduleMeasure(webView)
+        }
+
         func scheduleMeasure(_ webView: WKWebView) {
-            measureTask?.cancel()
+            // Content size changes every frame while the page lays out. Cancelling
+            // the queued measure on each of those changes means it never runs.
+            if measureTask != nil { return }
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    measureTask = nil
+                    return
+                }
                 await measure(webView)
+                measureTask = nil
             }
         }
 
@@ -273,6 +314,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
+            lastMeasureAt = Date()
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
                 let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
                 publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
@@ -298,7 +340,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             publish(lastJSON, webView: webView, keepImages: false)
             measuredWidth = webView.bounds.width
             let fitted = Self.points(json?["fitted"]) ?? 0
-            if fitted >= 1, refits < 3 {
+            let settled = webView.bounds.width > 1 && lastContrast == "pass" && fitted >= 1
+            if !settled, refits < 12 {
                 refits += 1
                 scheduleMeasure(webView)
             }
@@ -320,6 +363,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             let boundsW = webView.scrollView.bounds.width
             let horizontal = contentW > boundsW + 2 ? "scroll" : "fit"
             let contrast = (json?["contrast"] as? String) ?? (lastJSON?["contrast"] as? String) ?? "pending"
+            lastContrast = contrast
             let edges = (json?["edges"] as? String) ?? (lastJSON?["edges"] as? String) ?? "na"
             let images = Self.imageSummary(keepImages ? lastJSON?["images"] : json?["images"])
             let viewWidth = Self.points(json?["viewWidth"]) ?? boundsW
