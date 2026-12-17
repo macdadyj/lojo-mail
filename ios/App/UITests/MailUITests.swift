@@ -524,8 +524,8 @@ final class MailUITests: XCTestCase {
     }
 
     private func openRowAndReturn(_ app: XCUIApplication, identifier: String) {
-        let row = app.buttons.matching(identifier: identifier).firstMatch
-        XCTAssertTrue(reveal(row, in: app, swipes: 8), "\(identifier) is not in the inbox")
+        let row = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        XCTAssertTrue(findEitherWay(row, in: app), "\(identifier) is not in the inbox")
         XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "\(identifier) is not in the inbox")
         let threadId = String(identifier.dropFirst("mail.row.".count))
         let remembered = row.label
@@ -917,6 +917,14 @@ final class MailUITests: XCTestCase {
     @discardableResult
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 5) -> Bool {
         scroll(element, in: app, swipes: swipes, down: false)
+    }
+
+    /// Looks above the fold, then below it. A row that is already on screen counts immediately.
+    @discardableResult
+    private func findEitherWay(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        if element.waitForExistence(timeout: 2) { return true }
+        if scroll(element, in: app, swipes: 6, down: true) { return true }
+        return scroll(element, in: app, swipes: 8, down: false)
     }
 
     @discardableResult
