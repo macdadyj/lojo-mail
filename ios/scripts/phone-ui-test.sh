@@ -68,14 +68,23 @@ set +e
 run_phone
 status=$?
 set -e
-if [[ "${status}" -ne 0 ]]; then
-  echo "Phone UI tests failed (status ${status}). Rebooting the simulator and trying once more." >&2
+# Exit 70 means xcodebuild never found the simulator. A finished suite that
+# failed is a real result: running it again doubles a long job and the macOS
+# workflow is cancelled at 110 minutes.
+if [[ "${status}" -eq 70 ]]; then
+  echo "Phone UI tests could not use the simulator (status ${status}). Rebooting and trying once more." >&2
   xcrun simctl shutdown "${UDID}" || true
   sleep 2
   xcrun simctl boot "${UDID}" || true
   xcrun simctl bootstatus "${UDID}" -b || true
   rm -rf build/phone-ui-screenshots/LojoMailUI.xcresult
+  set +e
   run_phone
+  status=$?
+  set -e
+fi
+if [[ "${status}" -ne 0 ]]; then
+  exit "${status}"
 fi
 
 LARGE="$(pick_iphone large)"

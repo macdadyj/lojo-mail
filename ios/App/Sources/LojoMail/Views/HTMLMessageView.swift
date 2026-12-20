@@ -152,9 +152,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
-        if context.coordinator.uiTest, host.metrics.accessibilityLabel == nil {
-            host.metrics.accessibilityLabel = "ready=0 contrast=pending"
-        }
+        // SwiftUI can hand this representable a new label after the page was
+        // already measured. Put the published line back, or the test keeps
+        // reading the placeholder.
+        context.coordinator.republishMetrics()
         view.overrideUserInterfaceStyle = interfaceStyle
         view.accessibilityIdentifier = identifier
         let spoken = MessageLinks.spokenText(plainText)
@@ -164,16 +165,30 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
         let imageKey = inlineImages.map { "\($0.contentId):\($0.base64.count)" }.joined(separator: "|")
         let key = "\(scheme.rawValue)\n\(imageKey)\n\(html)"
+        if context.coordinator.webView !== view {
+            context.coordinator.stopObserving()
+            context.coordinator.startObserving(view)
+            view.navigationDelegate = context.coordinator
+            context.coordinator.loadedKey = nil
+        }
         if view.bounds.width > 1,
            context.coordinator.loadedKey == key,
            abs(view.bounds.width - context.coordinator.measuredWidth) > 1 {
             context.coordinator.measuredWidth = view.bounds.width
             context.coordinator.scheduleMeasure(view)
         }
+        if context.coordinator.uiTest,
+           context.coordinator.loadedKey == key,
+           context.coordinator.publishedLine == nil {
+            context.coordinator.scheduleMeasure(view)
+        }
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
         context.coordinator.refits = 0
+        context.coordinator.publishedLine = nil
+        context.coordinator.lastContrast = "pending"
         context.coordinator.allowedDocumentLoad = false
+        context.coordinator.republishMetrics()
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         let coordinator = context.coordinator
         if let list = Self.cachedRuleList {
@@ -200,6 +215,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
     static func dismantleUIView(_ host: HTMLHostView, coordinator: Coordinator) {
         host.onLayout = nil
+        coordinator.cancelMeasure()
         coordinator.stopObserving()
     }
 
@@ -220,11 +236,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var refits = 0
         var uiTest = false
         var lastContrast = "pending"
+        var publishedLine: String?
         private var lastMeasureAt = Date.distantPast
         weak var metricsLabel: UILabel?
-        private weak var webView: WKWebView?
+        private(set) weak var webView: WKWebView?
         private var observing = false
         private var measureTask: Task<Void, Never>?
+        private var needsMeasure = false
         private var lastJSON: [String: Any]?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
@@ -234,7 +252,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func startObserving(_ webView: WKWebView) {
-            guard !observing else { return }
+            if observing, self.webView === webView { return }
+            if observing { stopObserving() }
             self.webView = webView
             webView.scrollView.addObserver(self, forKeyPath: "contentSize", options: .new, context: nil)
             webView.scrollView.addObserver(self, forKeyPath: "contentOffset", options: .new, context: nil)
@@ -242,10 +261,27 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func stopObserving() {
-            guard observing, let webView else { return }
+            guard observing, let webView else {
+                observing = false
+                return
+            }
             webView.scrollView.removeObserver(self, forKeyPath: "contentSize")
             webView.scrollView.removeObserver(self, forKeyPath: "contentOffset")
             observing = false
+        }
+
+        func cancelMeasure() {
+            measureTask?.cancel()
+            measureTask = nil
+            needsMeasure = false
+        }
+
+        func republishMetrics() {
+            guard uiTest, let metricsLabel else { return }
+            let line = publishedLine ?? "ready=0 contrast=pending"
+            metricsLabel.accessibilityLabel = line
+            metricsLabel.accessibilityValue = line
+            metricsLabel.text = line
         }
 
         nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
@@ -261,22 +297,32 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if lastContrast == "pass", abs(width - measuredWidth) <= 1 { return }
             // Layout runs many times a second. Cancelling the queued measure
             // here means it never starts, and the test stays on ready=0.
-            if measureTask != nil { return }
             scheduleMeasure(webView)
         }
 
         func scheduleMeasure(_ webView: WKWebView) {
             // Content size changes every frame while the page lays out. Cancelling
             // the queued measure on each of those changes means it never runs.
-            if measureTask != nil { return }
+            // A request that arrives during a measure has to run afterward:
+            // measure() asks for another pass before this task clears measureTask.
+            if measureTask != nil {
+                needsMeasure = true
+                return
+            }
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else {
                     measureTask = nil
                     return
                 }
+                needsMeasure = false
                 await measure(webView)
                 measureTask = nil
+                let waiting = uiTest && publishedLine == nil
+                if needsMeasure || waiting, refits < 16 {
+                    refits += 1
+                    scheduleMeasure(webView)
+                }
             }
         }
 
@@ -316,13 +362,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         fileprivate func measure(_ webView: WKWebView) async {
             lastMeasureAt = Date()
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
-                let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
+                let zoomed = await evaluate(webView, HTMLDocument.metricsScript)
                 publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
                 return
             }
-            let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
+            let value = await evaluate(webView, HTMLDocument.fitScript)
             let json = Self.object(value)
-            let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
+            let textValue = await evaluate(webView, "document.body ? document.body.innerText : ''")
             if let measured = Self.points(json?["height"]), measured > 1 {
                 applyHeight(measured, webView: webView)
             } else if webView.scrollView.contentSize.height > 1 {
@@ -371,7 +417,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f images=%@",
                 horizontal, zoom, offsetX, contrast, edges, viewWidth, images
             )
+            publishedLine = line
             metricsLabel.accessibilityLabel = line
+            metricsLabel.accessibilityValue = line
+            metricsLabel.text = line
+        }
+
+        /// A stuck evaluation leaves the metrics strip on its placeholder until the job times out.
+        private func evaluate(_ webView: WKWebView, _ script: String) async -> Any? {
+            await withCheckedContinuation { continuation in
+                let box = ResumeBox(continuation)
+                webView.evaluateJavaScript(script) { value, _ in
+                    box.resume(value)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    box.resume(nil)
+                }
+            }
         }
 
         private static func imageSummary(_ value: Any?) -> String {
@@ -436,6 +498,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private static func cancelled(_ error: Error) -> Bool {
             let ns = error as NSError
             return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+        }
+
+        private final class ResumeBox: @unchecked Sendable {
+            private var continuation: CheckedContinuation<Any?, Never>?
+            private let lock = NSLock()
+
+            init(_ continuation: CheckedContinuation<Any?, Never>) {
+                self.continuation = continuation
+            }
+
+            func resume(_ value: Any?) {
+                lock.lock()
+                let pending = continuation
+                continuation = nil
+                lock.unlock()
+                pending?.resume(returning: value)
+            }
         }
 
         private static func points(_ value: Any?) -> CGFloat? {
