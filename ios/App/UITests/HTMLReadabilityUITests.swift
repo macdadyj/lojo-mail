@@ -87,11 +87,14 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
         assertZoom(app, web: web, bodyId: bodyId, appearance: appearance, thread: "wide")
+        // The pinch can leave the page near the right edge. Move back so a leftward pan has room.
+        panTowardLeftEdge(web)
+        panTowardLeftEdge(web)
         let start = offsetX(metricsLine(app, bodyId))
         panSideways(web)
         var moved = waitOffset(app, bodyId: bodyId, above: start + 4)
         if moved <= start + 4 {
-            // A single swipe on the web view is sometimes ignored. The offset still has to move.
+            // A single drag on the web view is sometimes ignored. The offset still has to move.
             panSideways(web)
             moved = waitOffset(app, bodyId: bodyId, above: start + 4)
         }
@@ -101,7 +104,13 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func panSideways(_ web: XCUIElement) {
         let from = web.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
         let to = web.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
-        from.press(forDuration: 0.05, thenDragTo: to)
+        from.press(forDuration: 0.1, thenDragTo: to)
+    }
+
+    private func panTowardLeftEdge(_ web: XCUIElement) {
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
+        from.press(forDuration: 0.1, thenDragTo: to)
     }
 
     private func pinch(_ web: XCUIElement) {
