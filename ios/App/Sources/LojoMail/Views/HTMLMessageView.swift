@@ -374,7 +374,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             } else if webView.scrollView.contentSize.height > 1 {
                 applyHeight(webView.scrollView.contentSize.height, webView: webView)
             }
-            let rendered = (textValue as? String)?
+            let rendered = textValue?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let label = (rendered?.isEmpty == false ? rendered : nil) ?? MessageLinks.spokenText(plainText)
@@ -424,11 +424,18 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         /// A stuck evaluation leaves the metrics strip on its placeholder until the job times out.
-        private func evaluate(_ webView: WKWebView, _ script: String) async -> Any? {
+        /// The scripts return strings. Passing the raw JavaScript value across the continuation is a data race under Swift 6.
+        private func evaluate(_ webView: WKWebView, _ script: String) async -> String? {
             await withCheckedContinuation { continuation in
                 let box = ResumeBox(continuation)
                 webView.evaluateJavaScript(script) { value, _ in
-                    box.resume(value)
+                    if let text = value as? String {
+                        box.resume(text)
+                    } else if let text = value as? NSString {
+                        box.resume(text as String)
+                    } else {
+                        box.resume(nil)
+                    }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
                     box.resume(nil)
@@ -501,14 +508,14 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         private final class ResumeBox: @unchecked Sendable {
-            private var continuation: CheckedContinuation<Any?, Never>?
+            private var continuation: CheckedContinuation<String?, Never>?
             private let lock = NSLock()
 
-            init(_ continuation: CheckedContinuation<Any?, Never>) {
+            init(_ continuation: CheckedContinuation<String?, Never>) {
                 self.continuation = continuation
             }
 
-            func resume(_ value: Any?) {
+            func resume(_ value: String?) {
                 lock.lock()
                 let pending = continuation
                 continuation = nil
