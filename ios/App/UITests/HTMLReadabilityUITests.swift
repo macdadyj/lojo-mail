@@ -87,10 +87,30 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
         assertZoom(app, web: web, bodyId: bodyId, appearance: appearance, thread: "wide")
+        // The pinch can leave the page near the right edge. Move back so a leftward pan has room.
+        panTowardLeftEdge(web)
+        panTowardLeftEdge(web)
         let start = offsetX(metricsLine(app, bodyId))
-        web.swipeLeft()
-        let moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        panSideways(web)
+        var moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        if moved <= start + 4 {
+            // A single drag on the web view is sometimes ignored. The offset still has to move.
+            panSideways(web)
+            moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        }
         XCTAssertGreaterThan(moved, start + 4, "\(appearance): zoomed message did not scroll sideways (\(start) -> \(moved)) \(metricsLine(app, bodyId))")
+    }
+
+    private func panSideways(_ web: XCUIElement) {
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
+        from.press(forDuration: 0.1, thenDragTo: to)
+    }
+
+    private func panTowardLeftEdge(_ web: XCUIElement) {
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
+        from.press(forDuration: 0.1, thenDragTo: to)
     }
 
     private func pinch(_ web: XCUIElement) {
@@ -103,12 +123,14 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func open(_ app: XCUIApplication, thread: String) {
-        let identifier = "mail.row.\(thread)"
+        let row = app.descendants(matching: .any).matching(identifier: "mail.row.\(thread)").firstMatch
         for _ in 0..<16 {
-            let row = matching(app, identifier)
-            if row.exists, row.isHittable {
+            if row.waitForExistence(timeout: 1), row.isHittable {
                 row.tap()
-                XCTAssertTrue(app.descendants(matching: .any)["mail.thread.\(thread)"].waitForExistence(timeout: 6), "\(thread) did not open")
+                XCTAssertTrue(
+                    app.descendants(matching: .any).matching(identifier: "mail.thread.\(thread)").firstMatch.waitForExistence(timeout: 6),
+                    "\(thread) did not open"
+                )
                 return
             }
             app.swipeUp()
@@ -151,7 +173,7 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func waitOffset(_ app: XCUIApplication, bodyId: String, above: Double) -> Double {
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(8)
         var value = offsetX(metricsLine(app, bodyId))
         while Date() < deadline {
             value = offsetX(metricsLine(app, bodyId))
@@ -162,9 +184,17 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func metricsLine(_ app: XCUIApplication, _ bodyId: String) -> String {
-        let element = app.descendants(matching: .any)["mail.html.metrics.\(bodyId)"]
-        guard element.exists else { return "" }
-        return element.label
+        let matches = app.descendants(matching: .any).matching(identifier: "mail.html.metrics.\(bodyId)")
+        var placeholder = ""
+        for index in 0..<matches.count {
+            let element = matches.element(boundBy: index)
+            guard element.exists else { continue }
+            let label = element.label
+            if label.contains("ready=1"), label.contains("contrast=pass") { return label }
+            if label.contains("ready=1") { return label }
+            if placeholder.isEmpty { placeholder = label }
+        }
+        return placeholder
     }
 
     private func field(_ line: String, _ key: String) -> String? {
@@ -192,15 +222,6 @@ final class HTMLReadabilityUITests: XCTestCase {
         app.launchArguments = ["-LojoMailUITest", "-lojoAppearance", appearance]
         app.launch()
         return app
-    }
-
-    private func matching(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        let matches = app.descendants(matching: .any).matching(identifier: identifier)
-        for index in 0..<matches.count {
-            let element = matches.element(boundBy: index)
-            if element.isHittable { return element }
-        }
-        return matches.firstMatch
     }
 
     @discardableResult

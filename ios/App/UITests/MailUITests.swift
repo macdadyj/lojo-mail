@@ -337,9 +337,11 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(build.label.contains("build"), "unexpected build line: \(build.label)")
         shot(app, "after-settings")
 
-        XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
-        app.buttons["settings.approval-queue"].tap()
-        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
+        let queue = app.buttons["settings.approval-queue"]
+        XCTAssertTrue(revealUp(queue, in: app), "Approval queue row is missing")
+        XCTAssertTrue(settleOnScreen(queue, in: app, searchDown: false), "Approval queue row is missing")
+        queue.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6), "Approval queue did not open")
         app.buttons["review.done"].tap()
 
         XCTAssertTrue(reveal(app.buttons["Blocked"], in: app))
@@ -522,12 +524,13 @@ final class MailUITests: XCTestCase {
     }
 
     private func openRowAndReturn(_ app: XCUIApplication, identifier: String) {
-        let row = revealRow(app, identifier)
-        XCTAssertTrue(row.waitForExistence(timeout: 6), "\(identifier) is not in the inbox")
+        let row = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        XCTAssertTrue(findEitherWay(row, in: app), "\(identifier) is not in the inbox")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "\(identifier) is not in the inbox")
         let threadId = String(identifier.dropFirst("mail.row.".count))
         let remembered = row.label
         let spokenValue = row.value as? String
-        row.tap()
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let thread = app.descendants(matching: .any)["mail.thread.\(threadId)"]
         XCTAssertTrue(thread.waitForExistence(timeout: 6), "Tap on \(identifier) opened a different conversation")
         let subject = app.descendants(matching: .any)["mail.thread.subject"]
@@ -551,32 +554,12 @@ final class MailUITests: XCTestCase {
         XCTAssertEqual(extraBars.count, 0, "Back left an extra screen on the stack")
     }
 
-    private func revealRow(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        func ready() -> XCUIElement? {
-            let row = matching(app, identifier)
-            guard row.exists else { return nil }
-            let window = app.windows.firstMatch.frame
-            let frame = row.frame
-            if frame.height > 20, frame.midY > window.minY + 80, frame.midY < window.maxY - 160 { return row }
-            return nil
-        }
-        if let row = ready() { return row }
-        for _ in 0..<5 {
-            app.swipeDown()
-            if let row = ready() { return row }
-        }
-        for _ in 0..<8 {
-            app.swipeUp()
-            if let row = ready() { return row }
-        }
-        return matching(app, identifier)
-    }
-
     func testFullSwipeArchivesTheGroup() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_gate")
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let row = app.descendants(matching: .any).matching(identifier: "mail.row.thr_uitest_gate").firstMatch
+        XCTAssertTrue(findEitherWay(row, in: app), "Ada's message is not on screen")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "Ada's message is not on screen")
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
@@ -664,15 +647,10 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        let row = app.buttons.matching(identifier: "mail.row.thr_uitest_nextdoor_html_verified").firstMatch
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
+        XCTAssertTrue(settleOnScreen(row, in: app, searchDown: true), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {
@@ -846,7 +824,8 @@ final class MailUITests: XCTestCase {
             }
             return nil
         }
-        XCTAssertTrue(matching(app, "mail.row.thr_uitest_gate").waitForExistence(timeout: 8), "Ada's message is not on screen")
+        let gate = app.descendants(matching: .any).matching(identifier: "mail.row.thr_uitest_gate").firstMatch
+        XCTAssertTrue(findEitherWay(gate, in: app), "Ada's message is not on screen")
         for _ in 0..<3 { app.swipeDown() }
         var target = visibleCell()
         for _ in 0..<6 where target == nil {
@@ -942,9 +921,54 @@ final class MailUITests: XCTestCase {
         scroll(element, in: app, swipes: swipes, down: false)
     }
 
+    /// Looks above the fold, then below it. A row that is already on screen counts immediately.
+    @discardableResult
+    private func findEitherWay(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        if element.waitForExistence(timeout: 2) { return true }
+        if scroll(element, in: app, swipes: 6, down: true) { return true }
+        return scroll(element, in: app, swipes: 8, down: false)
+    }
+
     @discardableResult
     private func revealUp(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) -> Bool {
         scroll(element, in: app, swipes: swipes, down: true)
+    }
+
+    /// Moves `element` into the open area between the navigation bar and the dock.
+    /// A full swipe throws a lazy row out of the accessibility tree; reading its frame then fails the test.
+    /// A short drag keeps the same clearance the assertions already require.
+    /// `searchDown` is the direction to look when the row is not in the tree yet.
+    @discardableResult
+    private func settleOnScreen(_ element: XCUIElement, in app: XCUIApplication, searchDown: Bool, moves: Int = 8) -> Bool {
+        var lookDown = searchDown
+        var seen = false
+        for _ in 0..<moves {
+            guard element.waitForExistence(timeout: 1) else {
+                if seen { lookDown.toggle() }
+                nudge(app, up: lookDown)
+                continue
+            }
+            seen = true
+            let window = app.windows.firstMatch.frame
+            let frame = element.frame
+            let top = window.minY + 64
+            let bottom = window.maxY - 140
+            if frame.height > 20, frame.minY > top, frame.maxY < bottom, element.isHittable {
+                return true
+            }
+            lookDown = frame.minY > top
+            nudge(app, up: lookDown)
+        }
+        return false
+    }
+
+    /// A short drag. `up` reveals content lower on the screen.
+    private func nudge(_ app: XCUIApplication, up: Bool) {
+        let startY: CGFloat = up ? 0.72 : 0.40
+        let endY: CGFloat = up ? 0.48 : 0.64
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     private func hasLabel(_ app: XCUIApplication, _ label: String) -> Bool {
