@@ -364,6 +364,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
                 let zoomed = await evaluate(webView, HTMLDocument.metricsScript)
                 publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
+                // A pan can finish after this sample. Measure once more so the offset catches up.
+                if uiTest, zoomed == nil || needsMeasure {
+                    scheduleMeasure(webView)
+                }
                 return
             }
             let value = await evaluate(webView, HTMLDocument.fitScript)

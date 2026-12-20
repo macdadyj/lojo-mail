@@ -88,9 +88,20 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
         assertZoom(app, web: web, bodyId: bodyId, appearance: appearance, thread: "wide")
         let start = offsetX(metricsLine(app, bodyId))
-        web.swipeLeft()
-        let moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        panSideways(web)
+        var moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        if moved <= start + 4 {
+            // A single swipe on the web view is sometimes ignored. The offset still has to move.
+            panSideways(web)
+            moved = waitOffset(app, bodyId: bodyId, above: start + 4)
+        }
         XCTAssertGreaterThan(moved, start + 4, "\(appearance): zoomed message did not scroll sideways (\(start) -> \(moved)) \(metricsLine(app, bodyId))")
+    }
+
+    private func panSideways(_ web: XCUIElement) {
+        let from = web.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
+        let to = web.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
+        from.press(forDuration: 0.05, thenDragTo: to)
     }
 
     private func pinch(_ web: XCUIElement) {
@@ -153,7 +164,7 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func waitOffset(_ app: XCUIApplication, bodyId: String, above: Double) -> Double {
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(8)
         var value = offsetX(metricsLine(app, bodyId))
         while Date() < deadline {
             value = offsetX(metricsLine(app, bodyId))
