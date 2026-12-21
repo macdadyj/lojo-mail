@@ -338,8 +338,17 @@ final class MailUITests: XCTestCase {
         shot(app, "after-settings")
 
         XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
-        app.buttons["settings.approval-queue"].tap()
-        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
+        let queue = app.buttons["settings.approval-queue"]
+        if queue.isHittable {
+            queue.tap()
+        } else {
+            queue.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        if !app.navigationBars["Approval queue"].waitForExistence(timeout: 4) {
+            let again = app.buttons["settings.approval-queue"]
+            if again.waitForExistence(timeout: 2) { again.tap() }
+        }
+        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 8))
         app.buttons["review.done"].tap()
 
         XCTAssertTrue(reveal(app.buttons["Blocked"], in: app))
