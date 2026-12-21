@@ -665,21 +665,10 @@ final class MailUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
         let rowId = "mail.row.thr_uitest_nextdoor_html_verified"
-        XCTAssertTrue(reveal(matching(app, rowId), in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
+        let row = revealRow(app, rowId)
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture is missing from the inbox")
+        XCTAssertTrue(row.isHittable, "Nextdoor fixture is not tappable")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            let row = matching(app, rowId)
-            guard row.exists else {
-                app.swipeUp()
-                continue
-            }
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
-        let row = matching(app, rowId)
-        XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture left the inbox before it could be opened")
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {
