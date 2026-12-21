@@ -43,7 +43,8 @@ final class WatchSessionClient: NSObject, WCSessionDelegate {
         }
         return await withCheckedContinuation { continuation in
             session.sendMessage(payload, replyHandler: { reply in
-                continuation.resume(returning: WatchMailChrome.decodeReply(reply) ?? .failure("The iPhone sent a reply the Watch did not understand."))
+                let decoded = WatchMailChrome.decodeReply(reply) ?? .failure("The iPhone sent a reply the Watch did not understand.")
+                continuation.resume(returning: decoded)
             }, errorHandler: { error in
                 continuation.resume(returning: .failure(error.localizedDescription))
             })
@@ -62,8 +63,10 @@ final class WatchSessionClient: NSObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        // Decode before hopping actors. `[String: Any]` is not Sendable under Swift 6.
+        let snapshot = WatchMailChrome.snapshot(from: applicationContext)
         Task { @MainActor in
-            if let snapshot = WatchMailChrome.snapshot(from: applicationContext) {
+            if let snapshot {
                 self.onSnapshot?(snapshot)
             }
         }

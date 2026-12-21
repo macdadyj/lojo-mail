@@ -54,24 +54,27 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        // Decode before hopping actors. `[String: Any]` is not Sendable under Swift 6.
+        let request = WatchMailChrome.decodeRequest(message)
+        let reply = WatchReplyHandler(replyHandler)
         Task { @MainActor in
-            let reply = await self.handle(message)
-            replyHandler(reply)
+            let payload = await self.respond(to: request)
+            reply.send(payload)
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        let request = WatchMailChrome.decodeRequest(message)
         Task { @MainActor in
-            _ = await self.handle(message)
+            _ = await self.respond(to: request)
         }
     }
 
-    private func handle(_ message: [String: Any]) async -> [String: Any] {
-        guard let request = WatchMailChrome.decodeRequest(message) else {
-            return (try? WatchMailChrome.encode(.failure("The Watch sent a request LOJO Mail did not understand."))) ?? [:]
+    private func respond(to request: WatchRequest?) async -> WatchReplyPayload {
+        guard let request else {
+            return .failure("The Watch sent a request LOJO Mail did not understand.")
         }
-        let payload = await respond(to: request)
-        return (try? WatchMailChrome.encode(payload)) ?? [:]
+        return await respond(to: request)
     }
 
     private func respond(to request: WatchRequest) async -> WatchReplyPayload {
@@ -258,5 +261,18 @@ private extension WatchMailBody {
         copy.error = error
         copy.locked = true
         return copy
+    }
+}
+
+/// WCSession reply handlers are not Sendable. The box lets the main actor answer after decoding.
+private final class WatchReplyHandler: @unchecked Sendable {
+    private let handler: ([String: Any]) -> Void
+
+    init(_ handler: @escaping ([String: Any]) -> Void) {
+        self.handler = handler
+    }
+
+    func send(_ payload: WatchReplyPayload) {
+        handler((try? WatchMailChrome.encode(payload)) ?? [:])
     }
 }
