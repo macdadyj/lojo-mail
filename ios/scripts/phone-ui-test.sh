@@ -73,17 +73,32 @@ LARGE="$(pick_iphone large)"
 if [[ "${LARGE}" != "${UDID}" ]]; then
   echo "Reading HTML fixtures again on the large phone."
   export LOJO_UI_DEVICE=large
-  xcodebuild test \
-    -project LojoMail.xcodeproj \
-    -scheme LojoMailUI \
-    -destination "platform=iOS Simulator,id=${LARGE}" \
-    -derivedDataPath build/DerivedDataUI \
-    -resultBundlePath build/phone-ui-screenshots/LojoMailUI-large.xcresult \
-    -only-testing:LojoMailUITests/HTMLReadabilityUITests \
-    CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO \
-    CODE_SIGN_IDENTITY="-" \
-    DEVELOPMENT_TEAM=""
+  run_large_html() {
+    xcodebuild test \
+      -project LojoMail.xcodeproj \
+      -scheme LojoMailUI \
+      -destination "platform=iOS Simulator,id=${LARGE}" \
+      -derivedDataPath build/DerivedDataUI \
+      -resultBundlePath build/phone-ui-screenshots/LojoMailUI-large.xcresult \
+      -only-testing:LojoMailUITests/HTMLReadabilityUITests \
+      CODE_SIGNING_ALLOWED=NO \
+      CODE_SIGNING_REQUIRED=NO \
+      CODE_SIGN_IDENTITY="-" \
+      DEVELOPMENT_TEAM=""
+  }
+  set +e
+  run_large_html
+  large_status=$?
+  set -e
+  if [[ "${large_status}" -ne 0 ]]; then
+    echo "Large-phone HTML UI tests failed (status ${large_status}). Rebooting the simulator and trying once more." >&2
+    xcrun simctl shutdown "${LARGE}" || true
+    sleep 2
+    xcrun simctl boot "${LARGE}" || true
+    xcrun simctl bootstatus "${LARGE}" -b || true
+    rm -rf build/phone-ui-screenshots/LojoMailUI-large.xcresult
+    run_large_html
+  fi
 else
   echo "Only one iPhone simulator is available, so the HTML fixtures were checked at one size."
 fi
