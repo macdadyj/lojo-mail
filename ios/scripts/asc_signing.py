@@ -987,14 +987,26 @@ def targets_roundtrip():
     text = Path(__file__).resolve().parents[1].joinpath("project.yml").read_text()
     targets = archive_targets(text)
     bundles = {item["bundle_id"]: item for item in targets}
-    if set(bundles) != {"com.lojo.Mail", "com.lojo.Mail.core"}:
+    expected = {
+        "com.lojo.Mail",
+        "com.lojo.Mail.core",
+        "com.lojo.Mail.watchkitapp",
+        "com.lojo.Mail.watchkitapp.widgets",
+    }
+    if set(bundles) != expected:
         raise SystemExit("archive signing does not cover every non-test target")
     if bundles["com.lojo.Mail"]["optional"] or not bundles["com.lojo.Mail.core"]["optional"]:
         raise SystemExit("profile requirement mismatch")
+    if bundles["com.lojo.Mail.watchkitapp"]["optional"] or bundles["com.lojo.Mail.watchkitapp.widgets"]["optional"]:
+        raise SystemExit("watch targets must have App Store profiles")
     if bundles["com.lojo.Mail"]["profile_name"] != "LOJO Mail App Store":
         raise SystemExit("app profile name changed")
+    if bundles["com.lojo.Mail.watchkitapp"]["profile_name"] != "LOJO Mail LojoMailWatch App Store":
+        raise SystemExit("watch profile name changed")
     if "com.lojo.Mail.tests" in bundles or "com.lojo.Mail.uitests" in bundles:
         raise SystemExit("test bundles were included in archive signing")
+    if "com.lojo.Mail.watchkitapp.tests" in bundles or "com.lojo.Mail.watchkitapp.uitests" in bundles:
+        raise SystemExit("watch test bundles were included in archive signing")
 
 
 def choose_profile_roundtrip():

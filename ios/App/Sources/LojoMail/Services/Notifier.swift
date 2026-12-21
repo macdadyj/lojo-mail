@@ -47,7 +47,8 @@ enum Notifier {
             if message.looksPhishy { content.subtitle = "Possible phishing" }
             content.sound = .default
             content.threadIdentifier = message.threadId
-            content.userInfo = ["threadId": message.threadId]
+            content.categoryIdentifier = WatchNotificationAction.category
+            content.userInfo = ["threadId": message.threadId, "messageId": message.id]
             try? await center.add(UNNotificationRequest(identifier: message.id, content: content, trigger: nil))
         }
         if messages.count > 5 {
@@ -67,14 +68,51 @@ enum Notifier {
         UserDefaults.standard.removeObject(forKey: seenKey)
         UserDefaults.standard.removeObject(forKey: seededKey)
     }
+
+    /// Interactive actions that appear on Apple Watch when a mail notification is forwarded.
+    static func registerWatchActions() {
+        let markRead = UNNotificationAction(
+            identifier: WatchNotificationAction.markRead.identifier,
+            title: WatchNotificationAction.markRead.title,
+            options: []
+        )
+        let archive = UNNotificationAction(
+            identifier: WatchNotificationAction.archive.identifier,
+            title: WatchNotificationAction.archive.title,
+            options: [.destructive]
+        )
+        let reply = UNTextInputNotificationAction(
+            identifier: WatchNotificationAction.reply.identifier,
+            title: WatchNotificationAction.reply.title,
+            options: [],
+            textInputButtonTitle: "Send",
+            textInputPlaceholder: "Reply"
+        )
+        let category = UNNotificationCategory(
+            identifier: WatchNotificationAction.category,
+            actions: [markRead, archive, reply],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+    }
 }
 
 /// Routes a tapped notification to its thread.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     var onOpenThread: (@MainActor @Sendable (String) -> Void)?
+    var onWatchAction: (@MainActor @Sendable (String, WatchNotificationAction, String?) -> Void)?
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let threadId = response.notification.request.content.userInfo["threadId"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if let action = WatchNotificationAction.from(identifier: response.actionIdentifier),
+           let messageId = info["messageId"] as? String {
+            let reply = (response as? UNTextInputNotificationResponse)?.userText
+            let handler = onWatchAction
+            await MainActor.run { handler?(messageId, action, reply) }
+            return
+        }
+        guard let threadId = info["threadId"] as? String else { return }
         let handler = onOpenThread
         await MainActor.run { handler?(threadId) }
     }

@@ -63,7 +63,7 @@ PY
 
 check_encryption() {
   local plist
-  for plist in App/Info.plist App/Info-xcode.plist; do
+  for plist in App/Info.plist App/Info-xcode.plist Watch/Info.plist WatchWidgets/Info.plist; do
     if ! awk '
       $0 ~ /<key>ITSAppUsesNonExemptEncryption<\/key>/ { found=1; next }
       found { exit ($0 ~ /<false\/>/) ? 0 : 1 }
@@ -197,6 +197,7 @@ PY
   echo "signing cleanup ok"
   python3 "${SCRIPT_DIR}/asc_signing.py" --self-test
   python3 "${SCRIPT_DIR}/asc_testflight.py" --self-test
+  python3 "${SCRIPT_DIR}/patch-watch-embed.py" --self-test
   exit 0
 fi
 
@@ -328,6 +329,7 @@ export_cmd=(
 )
 refuse_provisioning_updates "${archive_cmd[@]}" "${export_cmd[@]}"
 "${archive_cmd[@]}"
+python3 "${SCRIPT_DIR}/patch-watch-embed.py" --check-app "${ROOT}/build/LojoMail.xcarchive/Products/Applications/LojoMail.app"
 "${export_cmd[@]}"
 echo "Uploaded to App Store Connect."
 echo "Releasing build ${BUILD_NUMBER} to the internal TestFlight group."

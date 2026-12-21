@@ -3,9 +3,11 @@ options:
   bundleIdPrefix: com.lojo
   deploymentTarget:
     iOS: "17.0"
+    watchOS: "10.0"
   xcodeVersion: "26.0"
   createIntermediateGroups: true
   groupSortPosition: top
+  postGenCommand: python3 scripts/patch-watch-embed.py
 
 settings:
   base:
@@ -40,6 +42,9 @@ targets:
           - AppIcon.png
     dependencies:
       - target: LojoMailCore
+      # XcodeGen puts this in Embed Watch Content (Contents/Watch).
+      - target: LojoMailWatch
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lojo.Mail
@@ -47,11 +52,55 @@ targets:
         INFOPLIST_FILE: App/Info-xcode.plist
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        CODE_SIGN_ENTITLEMENTS: App/LojoMail.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SUPPORTS_MACCATALYST: NO
         ENABLE_PREVIEWS: YES
+
+  LojoMailWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: Watch/Sources
+      - path: App/Sources/LojoMailCore
+      - path: Watch/Resources
+    dependencies:
+      - target: LojoMailWatchWidgets
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lojo.Mail.watchkitapp
+        PRODUCT_NAME: LojoMailWatch
+        INFOPLIST_FILE: Watch/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        CODE_SIGN_ENTITLEMENTS: Watch/LojoMailWatch.entitlements
+        WATCHOS_DEPLOYMENT_TARGET: "10.0"
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+
+  LojoMailWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: WatchWidgets
+        excludes:
+          - Info.plist
+          - LojoMailWatchWidgets.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lojo.Mail.watchkitapp.widgets
+        PRODUCT_NAME: LojoMailWatchWidgets
+        INFOPLIST_FILE: WatchWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: WatchWidgets/LojoMailWatchWidgets.entitlements
+        WATCHOS_DEPLOYMENT_TARGET: "10.0"
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
 
   LojoMailTests:
     type: bundle.unit-test
@@ -98,12 +147,42 @@ targets:
         TEST_TARGET_NAME: LojoMail
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 
+  LojoMailWatchTests:
+    type: bundle.unit-test
+    platform: watchOS
+    sources:
+      - path: WatchTests
+    dependencies:
+      - target: LojoMailWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lojo.Mail.watchkitapp.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LojoMailWatch
+        WATCHOS_DEPLOYMENT_TARGET: "10.0"
+
+  LojoMailWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    sources:
+      - path: WatchUITests
+    dependencies:
+      - target: LojoMailWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lojo.Mail.watchkitapp.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LojoMailWatch
+        WATCHOS_DEPLOYMENT_TARGET: "10.0"
+
 schemes:
   LojoMail:
     build:
       targets:
         LojoMail: all
         LojoMailCore: all
+        LojoMailWatch: all
+        LojoMailWatchWidgets: all
     run:
       config: Debug
     test:
@@ -124,3 +203,17 @@ schemes:
       config: Debug
       targets:
         - LojoMailUITests
+  LojoMailWatch:
+    build:
+      targets:
+        LojoMailWatch: all
+        LojoMailWatchWidgets: all
+        LojoMailWatchTests: [test]
+        LojoMailWatchUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LojoMailWatchTests
+        - LojoMailWatchUITests

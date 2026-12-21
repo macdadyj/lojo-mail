@@ -109,11 +109,15 @@ final class AppModel {
     var notificationsEnabled: Bool { didSet { UserDefaults.standard.set(notificationsEnabled, forKey: "notificationsEnabled") } }
     var notificationSubjects: Bool { didSet { UserDefaults.standard.set(notificationSubjects, forKey: "notificationSubjects") } }
     var appLockEnabled: Bool { didSet { UserDefaults.standard.set(appLockEnabled, forKey: "appLockEnabled") } }
+    /// Face ID cover is up. The Watch hides mail until the iPhone app is unlocked.
+    var watchAppLocked = false
     /// Senders whose links open on a tap (when the sender also passed DMARC). Same default list as the web app.
     var trustedLinkDomains: [String] { didSet { UserDefaults.standard.set(trustedLinkDomains, forKey: "trustedLinkDomains") } }
 
     let launch = LaunchOptions.current
     let notificationRouter = NotificationRouter()
+    /// iPhone Watch bridge republishes the mailbox after a refresh or an action.
+    var onMailChanged: (() -> Void)?
     private let urlSession = APIClient.makeSession()
     private let pathMonitor = NWPathMonitor()
     private var pollTask: Task<Void, Never>?
@@ -155,6 +159,9 @@ final class AppModel {
         }
         pathMonitor.start(queue: DispatchQueue(label: "lojo.mail.path"))
         notificationRouter.onOpenThread = { [weak self] threadId in self?.openThreadRequest = threadId }
+        notificationRouter.onWatchAction = { [weak self] messageId, action, reply in
+            Task { await self?.performWatchNotification(messageId: messageId, action: action, reply: reply) }
+        }
     }
 
     // MARK: Session and key
@@ -209,6 +216,7 @@ final class AppModel {
             return
         }
         phase = .ready
+        onMailChanged?()
         switch launch.screen {
         case .review, .draft:
             openReviewRequest = true
@@ -563,6 +571,7 @@ final class AppModel {
             folders[folder] = FolderState(messages: messages, updatedAt: Date())
             MetadataCache.save(messages, for: folder)
             if folder == .inbox { await noticeNew(messages) }
+            onMailChanged?()
         } catch {
             folders[folder, default: FolderState()].loading = false
             folders[folder, default: FolderState()].error = error.localizedDescription
@@ -1157,5 +1166,9 @@ final class AppModel {
         guard var state = rules else { return }
         change(&state.rules)
         rules = state
+    }
+
+    func performWatchNotification(messageId: String, action: WatchNotificationAction, reply: String?) async {
+        await WatchSessionBridge.shared.handleNotification(messageId: messageId, action: action, reply: reply)
     }
 }

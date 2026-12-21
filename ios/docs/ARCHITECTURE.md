@@ -3,7 +3,10 @@
 ## Targets
 
 ```text
-ios/project.yml              XcodeGen spec for TestFlight (app, unit tests, UI tests)
+ios/project.yml              XcodeGen spec for TestFlight (iPhone app, Watch app, Watch widgets, unit tests, UI tests)
+ios/Watch                    watchOS companion: Inbox and mailboxes, reading, Mail actions, reply, WatchConnectivity
+ios/WatchWidgets             WidgetKit complication with the Inbox unread count
+ios/WatchUITests             Watch simulator taps that gate TestFlight
 ios/App                      xtool project (Package.swift + xtool.yml + Info.plist) and the Xcode sources
   Sources/LojoMailCore       Foundation + CryptoKit only; also builds on Linux (swift-crypto) for tests
     Envelope.swift           open the P-256 ECDH + HKDF-SHA256 + AES-256-GCM envelopes; JWK import and fingerprint
@@ -22,7 +25,9 @@ ios/scripts                  deploy, provision, screenshot, test, icon, TestFlig
 ```
 
 `LojoMailCore` has no UIKit/SwiftUI so the crypto and the API contract are tested on Santa Computa without a
-simulator. `CoreTests/make-vectors.ts` seals fresh test envelopes with `packages/core/src/envelope.ts`, so the Swift
+simulator. Watch mailbox rules, WatchConnectivity payloads, and HTML-to-Watch text live there too
+(`WatchMail.swift`). The envelope key and the session stay on the iPhone. The Watch asks the iPhone to
+decrypt and to act. `CoreTests/make-vectors.ts` seals fresh test envelopes with `packages/core/src/envelope.ts`, so the Swift
 opener is checked against the real TypeScript sealer, not against itself.
 
 ## Data flow

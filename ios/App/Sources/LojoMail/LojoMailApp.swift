@@ -20,7 +20,9 @@ struct LojoMailApp: App {
                 .preferredColorScheme(AppearancePreference(rawValue: appearanceRaw)?.preferredColorScheme)
                 .task {
                     UNUserNotificationCenter.current().delegate = model.notificationRouter
+                    Notifier.registerWatchActions()
                     model.start()
+                    WatchSessionBridge.shared.attach(model)
                 }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -28,6 +30,7 @@ struct LojoMailApp: App {
             case .active:
                 model.startPolling()
                 if model.phase == .ready { Task { await model.refreshAll() } }
+                WatchSessionBridge.shared.publish()
             case .background:
                 model.stopPolling()
                 Notifier.scheduleRefresh()

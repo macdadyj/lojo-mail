@@ -13,7 +13,7 @@ concurrency:
 jobs:
   ios:
     runs-on: macos-26
-    timeout-minutes: 110
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
 
@@ -85,12 +85,24 @@ jobs:
         working-directory: ios
         run: scripts/phone-ui-test.sh
 
+      - name: Watch unit and UI tests
+        working-directory: ios
+        run: scripts/watch-ui-test.sh
+
       - name: Upload phone UI screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: phone-ui-screenshots
           path: ios/build/phone-ui-screenshots
+          if-no-files-found: warn
+
+      - name: Upload Watch UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch-ui-screenshots
+          path: ios/build/watch-ui-screenshots
           if-no-files-found: warn
 
   testflight:
@@ -164,6 +176,10 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM=""
+
+      - name: Watch unit and UI tests
+        working-directory: ios
+        run: scripts/watch-ui-test.sh
 
       - name: Archive and upload to TestFlight
         env:
