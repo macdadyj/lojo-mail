@@ -120,8 +120,7 @@ final class WatchMailUITests: XCTestCase {
             ("msg_uitest_news", "Weekly notes"),
         ]
         for (id, subject) in rows {
-            let row = inboxRow(app, id: id, subject: subject)
-            reveal(row, in: app)
+            let row = revealInboxRow(app, id: id, subject: subject)
             XCTAssertTrue(row.waitForExistence(timeout: 4), id)
             row.tap()
             XCTAssertTrue(app.buttons["watch.action.archive"].waitForExistence(timeout: 8), id)
@@ -182,21 +181,26 @@ final class WatchMailUITests: XCTestCase {
         return app.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
     }
 
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        // A full swipe skips short Watch rows, so step slowly and search both directions.
-        for _ in 0..<8 where !element.exists {
-            app.swipeDown(velocity: .slow)
+    /// A swipe jumps past the short rows under Gate sensor. The Digital Crown moves the list a little at a time.
+    private func revealInboxRow(_ app: XCUIApplication, id: String, subject: String) -> XCUIElement {
+        var row = inboxRow(app, id: id, subject: subject)
+        // Negative crown delta scrolls the list downward, toward later messages.
+        for _ in 0..<20 where !row.exists {
+            XCUIDevice.shared.rotateDigitalCrown(delta: -0.15, velocity: .slow)
+            row = inboxRow(app, id: id, subject: subject)
         }
-        for _ in 0..<16 where !element.exists {
-            app.swipeUp(velocity: .slow)
+        for _ in 0..<20 where !row.exists {
+            XCUIDevice.shared.rotateDigitalCrown(delta: 0.15, velocity: .slow)
+            row = inboxRow(app, id: id, subject: subject)
         }
-        for _ in 0..<8 where !element.exists {
-            app.swipeDown(velocity: .slow)
-        }
+        return row
     }
 
     private func scrollUntil(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<12 where !element.exists {
+        for _ in 0..<16 where !element.exists {
+            XCUIDevice.shared.rotateDigitalCrown(delta: -0.2, velocity: .slow)
+        }
+        for _ in 0..<8 where !element.exists {
             app.swipeUp(velocity: .slow)
         }
     }
