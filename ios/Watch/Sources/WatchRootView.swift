@@ -17,14 +17,16 @@ struct WatchRootView: View {
             .navigationTitle(model.showMailboxes ? "Mailboxes" : model.mailbox.title)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(model.showMailboxes ? "Inbox" : "Mailboxes") {
-                        if model.showMailboxes {
-                            model.openMailbox(.inbox)
-                        } else {
-                            model.showMailboxes = true
+                    if model.state.showsMail || model.showMailboxes {
+                        Button(model.showMailboxes ? "Inbox" : "Mailboxes") {
+                            if model.showMailboxes {
+                                model.openMailbox(.inbox)
+                            } else {
+                                model.showMailboxes = true
+                            }
                         }
+                        .accessibilityIdentifier(WatchMailChrome.mailboxesIdentifier)
                     }
-                    .accessibilityIdentifier(WatchMailChrome.mailboxesIdentifier)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Refresh") {

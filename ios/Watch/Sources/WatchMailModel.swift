@@ -197,23 +197,51 @@ final class WatchMailModel {
     private func applyFixture() {
         let resolved = forcedState ?? .ready
         state = resolved
-        if resolved.showsMail {
-            let snapshot = store.snapshot(mailbox: mailbox, state: resolved)
-            rows = snapshot.rows
-            unreadCount = snapshot.unreadCount
-        } else {
-            rows = []
+        let snapshot = store.snapshot(mailbox: mailbox, state: resolved)
+        let visible = WatchMailChrome.visibleSession(
+            state: resolved,
+            mailbox: mailbox,
+            unreadCount: snapshot.unreadCount,
+            rows: snapshot.rows,
+            openedMessageId: opened?.id,
+            showMailboxes: showMailboxes
+        )
+        rows = visible.rows
+        unreadCount = visible.unreadCount
+        if visible.openedMessageId == nil { opened = nil }
+        showMailboxes = visible.showMailboxes
+        if !resolved.showsMail {
+            composing = false
+            confirmingReply = false
+            replyText = ""
         }
         persistComplication()
     }
 
     private func apply(_ snapshot: WatchSnapshot) {
         state = forcedState ?? snapshot.state
-        mailbox = WatchMailbox(rawValue: snapshot.mailbox) ?? mailbox
-        unreadCount = snapshot.unreadCount
-        rows = state.showsMail ? snapshot.rows : []
+        let incoming = WatchMailbox(rawValue: snapshot.mailbox) ?? mailbox
+        // Keep the mailbox the user is viewing. An action reply used to force Inbox.
+        if incoming == mailbox || !state.showsMail {
+            let visible = WatchMailChrome.visibleSession(
+                state: state,
+                mailbox: mailbox,
+                unreadCount: snapshot.unreadCount,
+                rows: incoming == mailbox ? snapshot.rows : rows,
+                openedMessageId: opened?.id,
+                showMailboxes: showMailboxes
+            )
+            rows = visible.rows
+            unreadCount = visible.unreadCount
+            if visible.openedMessageId == nil { opened = nil }
+            showMailboxes = visible.showMailboxes
+            if !state.showsMail {
+                composing = false
+                confirmingReply = false
+                replyText = ""
+            }
+        }
         persistComplication()
-        cache(snapshot)
     }
 
     private func updateLinkState() {
@@ -242,10 +270,5 @@ final class WatchMailModel {
         let defaults = UserDefaults(suiteName: WatchMailChrome.appGroup) ?? .standard
         defaults.set(unreadCount, forKey: WatchMailChrome.unreadDefaultsKey)
         WidgetCenter.shared.reloadTimelines(ofKind: WatchMailChrome.complicationKind)
-    }
-
-    private func cache(_ snapshot: WatchSnapshot) {
-        guard let data = try? JSONEncoder.watch.encode(snapshot) else { return }
-        UserDefaults.standard.set(data, forKey: WatchMailChrome.snapshotDefaultsKey)
     }
 }

@@ -465,6 +465,7 @@ final class AppModel {
         if launch.uiTest {
             session = nil
             phase = .signedOut
+            onMailChanged?()
             return
         }
         pollTask?.cancel()
@@ -483,6 +484,7 @@ final class AppModel {
         Notifier.resetSeen()
         signOutReason = nil
         phase = .signedOut
+        onMailChanged?()
     }
 
     /// Drops the session only. The envelope key stays in memory and in the Keychain.
@@ -493,6 +495,7 @@ final class AppModel {
         signOutReason = "Your session ended. Sign in again. Your envelope key stays in the Keychain."
         phase = .signedOut
         key = kept
+        onMailChanged?()
     }
 
     private enum RenewResult { case renewed, cannot, unreadable }

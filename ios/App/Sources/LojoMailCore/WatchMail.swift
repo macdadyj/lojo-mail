@@ -92,6 +92,11 @@ public enum WatchLinkState: String, Codable, Sendable, Equatable {
         case .unpaired, .phoneLocked, .appLocked, .signedOut: false
         }
     }
+
+    /// Locked, signed-out, and unpaired Watches must not show a real unread count.
+    public func publishedUnreadCount(_ count: Int) -> Int {
+        showsMail ? count : 0
+    }
 }
 
 public enum WatchMessageAction: String, Codable, Sendable, CaseIterable {
@@ -350,7 +355,6 @@ public enum WatchQuickReply {
 public enum WatchMailChrome {
     public static let appGroup = "group.com.lojo.Mail"
     public static let unreadDefaultsKey = "watch.unreadCount"
-    public static let snapshotDefaultsKey = "watch.snapshot"
     public static let companionBundleId = "com.lojo.Mail"
     public static let watchBundleId = "com.lojo.Mail.watchkitapp"
     public static let widgetsBundleId = "com.lojo.Mail.watchkitapp.widgets"
@@ -385,6 +389,26 @@ public enum WatchMailChrome {
 
     public static func unreadCount(in messages: [Message]) -> Int {
         Set(messages.filter(\.unread).map(\.threadId)).count
+    }
+
+    /// Rows and the open message stay hidden, and the unread count is zero, while the Watch cannot show mail.
+    public static func visibleSession(
+        state: WatchLinkState,
+        mailbox: WatchMailbox,
+        unreadCount: Int,
+        rows: [WatchMailRow],
+        openedMessageId: String?,
+        showMailboxes: Bool
+    ) -> (unreadCount: Int, rows: [WatchMailRow], openedMessageId: String?, showMailboxes: Bool) {
+        if state.showsMail {
+            return (unreadCount, rows, openedMessageId, showMailboxes)
+        }
+        return (state.publishedUnreadCount(unreadCount), [], nil, false)
+    }
+
+    /// An action reply must keep the mailbox the Watch is showing.
+    public static func mailboxAfterAction(current: WatchMailbox) -> WatchMailbox {
+        current
     }
 
     public static func rows(for mailbox: WatchMailbox, inbox: [Message], archive: [Message], trash: [Message]) -> [WatchMailRow] {

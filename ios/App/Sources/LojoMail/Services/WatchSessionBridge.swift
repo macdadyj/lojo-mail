@@ -9,6 +9,7 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
 
     private weak var model: AppModel?
     private var started = false
+    private var mailbox: WatchMailbox = .inbox
 
     func attach(_ model: AppModel) {
         self.model = model
@@ -33,7 +34,7 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
         guard let model, WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
-        let snapshot = makeSnapshot(model: model, mailbox: .inbox)
+        let snapshot = makeSnapshot(model: model, mailbox: mailbox)
         persistComplication(unread: snapshot.unreadCount)
         guard let context = try? WatchMailChrome.context(from: snapshot) else { return }
         try? session.updateApplicationContext(context)
@@ -70,6 +71,15 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
         }
     }
 
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        // Queued Watch actions arrive here when the phone was unreachable. Decode before the actor hop.
+        let request = WatchMailChrome.decodeRequest(userInfo)
+        Task { @MainActor in
+            _ = await self.respond(to: request)
+            self.publish()
+        }
+    }
+
     private func respond(to request: WatchRequest?) async -> WatchReplyPayload {
         guard let request else {
             return .failure("The Watch sent a request LOJO Mail did not understand.")
@@ -81,11 +91,12 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
         guard let model else { return .failure("LOJO Mail is not ready on the iPhone.") }
         let state = currentState(model)
         if state == .appLocked || state == .phoneLocked || state == .signedOut {
-            return .snapshot(makeSnapshot(model: model, mailbox: .inbox, state: state))
+            return .snapshot(makeSnapshot(model: model, mailbox: mailbox, state: state))
         }
         switch request {
         case .refresh(let mailbox):
             let box = WatchMailbox(rawValue: mailbox) ?? .inbox
+            self.mailbox = box
             if !model.launch.uiTest {
                 await model.refresh(box.sourceFolder)
             }
@@ -134,7 +145,7 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
         if model.launch.uiTest {
             applyUITest(action, message: message, model: model)
             publish()
-            return .snapshot(makeSnapshot(model: model, mailbox: WatchMailbox(rawValue: folder == .archive ? "archive" : folder == .trash ? "trash" : "inbox") ?? .inbox))
+            return .snapshot(makeSnapshot(model: model, mailbox: WatchMailChrome.mailboxAfterAction(current: mailbox)))
         }
         switch action {
         case .archive:
@@ -153,7 +164,7 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
             await model.restore([message])
         }
         publish()
-        return .snapshot(makeSnapshot(model: model, mailbox: .inbox))
+        return .snapshot(makeSnapshot(model: model, mailbox: WatchMailChrome.mailboxAfterAction(current: mailbox)))
     }
 
     private func reply(_ messageId: String, _ text: String, model: AppModel) async -> WatchReplyPayload {
@@ -241,10 +252,11 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
         } else {
             rows = []
         }
+        let unread = resolved.publishedUnreadCount(WatchMailChrome.unreadCount(in: model.folders[.inbox]?.messages ?? []))
         return WatchSnapshot(
             state: resolved,
             mailbox: mailbox.rawValue,
-            unreadCount: WatchMailChrome.unreadCount(in: model.folders[.inbox]?.messages ?? []),
+            unreadCount: unread,
             rows: rows
         )
     }

@@ -158,6 +158,10 @@ final class WatchMailTests: XCTestCase {
         XCTAssertTrue(WatchLinkState.disconnected.showsMail)
         XCTAssertFalse(WatchLinkState.unpaired.showsMail)
         XCTAssertFalse(WatchLinkState.appLocked.showsMail)
+        XCTAssertEqual(WatchLinkState.appLocked.publishedUnreadCount(4), 0)
+        XCTAssertEqual(WatchLinkState.signedOut.publishedUnreadCount(4), 0)
+        XCTAssertEqual(WatchLinkState.phoneLocked.publishedUnreadCount(4), 0)
+        XCTAssertEqual(WatchLinkState.ready.publishedUnreadCount(4), 4)
         XCTAssertTrue(WatchLinkState.phoneLocked.detail.contains("envelope key"))
         XCTAssertTrue(WatchLinkState.missingKey.detail.contains("never receives"))
         XCTAssertEqual(WatchMailChrome.watchBundleId, "com.lojo.Mail.watchkitapp")
@@ -167,6 +171,43 @@ final class WatchMailTests: XCTestCase {
             "watch.action.archive", "watch.action.trash", "watch.action.markRead", "watch.action.markUnread",
             "watch.action.flag", "watch.action.unflag", "watch.action.restore",
         ])
+    }
+
+    func testLockAndSignOutClearTheOpenMessageAndUnreadCount() throws {
+        let store = try WatchUITestFixture.store()
+        let rows = store.snapshot(mailbox: .archive, state: .ready).rows
+        for state in [WatchLinkState.appLocked, .phoneLocked, .signedOut] {
+            let visible = WatchMailChrome.visibleSession(
+                state: state,
+                mailbox: .archive,
+                unreadCount: 3,
+                rows: rows,
+                openedMessageId: "msg_uitest_archive",
+                showMailboxes: true
+            )
+            XCTAssertEqual(visible.unreadCount, 0, state.rawValue)
+            XCTAssertTrue(visible.rows.isEmpty, state.rawValue)
+            XCTAssertNil(visible.openedMessageId, state.rawValue)
+            XCTAssertFalse(visible.showMailboxes, state.rawValue)
+        }
+        let ready = WatchMailChrome.visibleSession(
+            state: .ready,
+            mailbox: .archive,
+            unreadCount: 3,
+            rows: rows,
+            openedMessageId: "msg_uitest_archive",
+            showMailboxes: false
+        )
+        XCTAssertEqual(ready.unreadCount, 3)
+        XCTAssertEqual(ready.openedMessageId, "msg_uitest_archive")
+        XCTAssertEqual(ready.rows.map(\.id), ["msg_uitest_archive"])
+    }
+
+    func testActionsKeepTheMailboxTheWatchIsShowing() {
+        XCTAssertEqual(WatchMailChrome.mailboxAfterAction(current: .archive), .archive)
+        XCTAssertEqual(WatchMailChrome.mailboxAfterAction(current: .trash), .trash)
+        XCTAssertEqual(WatchMailChrome.mailboxAfterAction(current: .flagged), .flagged)
+        XCTAssertEqual(WatchMailChrome.mailboxAfterAction(current: .unread), .unread)
     }
 
     func testLockedMessageWithoutABodyAsksForTheIPhoneKey() throws {
