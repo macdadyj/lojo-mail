@@ -12,6 +12,10 @@ concurrency:
 
 jobs:
   ios:
+    # A second macos-26 job queued behind this one is cancelled after 15 minutes.
+    # Watch tests run first so a phone UI failure cannot skip them, and this job still runs if Watch tests fail.
+    needs: [watchos]
+    if: ${{ always() && !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 140
     steps:
@@ -80,7 +84,7 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM=""
 
-      # Same runner as the unit tests. Watch tests are a sibling job so a flaky phone UI run does not skip them.
+      # Watch tests already ran in the watchos job. A phone UI failure does not skip that job.
       - name: Phone UI tests
         working-directory: ios
         run: scripts/phone-ui-test.sh
