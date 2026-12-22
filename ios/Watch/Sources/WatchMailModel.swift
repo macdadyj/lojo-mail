@@ -95,7 +95,7 @@ final class WatchMailModel {
         }
         busy = true
         defer { busy = false }
-        switch await client.send(.open(messageId: row.id)) {
+        switch await client.send(.open(messageId: row.id, mailbox: mailbox.rawValue)) {
         case .body(let body):
             opened = body
         case .failure(let message):
@@ -118,7 +118,7 @@ final class WatchMailModel {
         }
         busy = true
         defer { busy = false }
-        switch await client.send(.act(messageId: opened.id, action: action)) {
+        switch await client.send(.act(messageId: opened.id, action: action, mailbox: mailbox.rawValue)) {
         case .snapshot(let snapshot):
             self.opened = nil
             apply(snapshot)
@@ -169,7 +169,7 @@ final class WatchMailModel {
         }
         busy = true
         defer { busy = false }
-        switch await client.send(.reply(messageId: opened.id, text: text)) {
+        switch await client.send(.reply(messageId: opened.id, text: text, mailbox: mailbox.rawValue)) {
         case .ack(let message):
             statusMessage = message
             composing = false
@@ -190,7 +190,7 @@ final class WatchMailModel {
             applyFixture()
             return
         }
-        _ = await client.send(.notification(messageId: messageId, action: action, reply: reply))
+        _ = await client.send(.notification(messageId: messageId, action: action, reply: reply, mailbox: mailbox.rawValue))
         await refresh()
     }
 
@@ -222,6 +222,11 @@ final class WatchMailModel {
         state = forcedState ?? snapshot.state
         let incoming = WatchMailbox(rawValue: snapshot.mailbox) ?? mailbox
         // Keep the mailbox the user is viewing. An action reply used to force Inbox.
+        // After an iPhone restart the phone may publish Inbox while this Watch is elsewhere. Ask again for the mailbox on screen.
+        if incoming != mailbox && state.showsMail {
+            Task { await refresh() }
+            return
+        }
         if incoming == mailbox || !state.showsMail {
             let visible = WatchMailChrome.visibleSession(
                 state: state,

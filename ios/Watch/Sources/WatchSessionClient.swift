@@ -38,8 +38,11 @@ final class WatchSessionClient: NSObject, WCSessionDelegate {
             return .failure("Could not encode the Watch request.")
         }
         if !session.isReachable {
-            session.transferUserInfo(payload)
-            return .failure(WatchLinkState.disconnected.detail)
+            // Replies and mutations must not be queued. A later delivery could send or archive after the Watch already showed a failure.
+            if request.mayQueueWhenUnreachable {
+                session.transferUserInfo(payload)
+            }
+            return .failure("iPhone unreachable")
         }
         return await withCheckedContinuation { continuation in
             session.sendMessage(payload, replyHandler: { reply in

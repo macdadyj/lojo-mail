@@ -106,16 +106,16 @@ final class WatchMailTests: XCTestCase {
 
         let requests: [WatchRequest] = [
             .refresh(mailbox: "inbox"),
-            .open(messageId: UITestFixtures.messageId),
-            .act(messageId: UITestFixtures.messageId, action: .archive),
-            .act(messageId: UITestFixtures.messageId, action: .trash),
-            .act(messageId: UITestFixtures.messageId, action: .markRead),
-            .act(messageId: UITestFixtures.messageId, action: .markUnread),
-            .act(messageId: UITestFixtures.messageId, action: .flag),
-            .act(messageId: UITestFixtures.messageId, action: .unflag),
-            .act(messageId: UITestFixtures.messageId, action: .restore),
-            .reply(messageId: UITestFixtures.messageId, text: "Thanks"),
-            .notification(messageId: UITestFixtures.messageId, action: .reply, reply: "Got it"),
+            .open(messageId: UITestFixtures.messageId, mailbox: "inbox"),
+            .act(messageId: UITestFixtures.messageId, action: .archive, mailbox: "archive"),
+            .act(messageId: UITestFixtures.messageId, action: .trash, mailbox: "trash"),
+            .act(messageId: UITestFixtures.messageId, action: .markRead, mailbox: "inbox"),
+            .act(messageId: UITestFixtures.messageId, action: .markUnread, mailbox: "unread"),
+            .act(messageId: UITestFixtures.messageId, action: .flag, mailbox: "flagged"),
+            .act(messageId: UITestFixtures.messageId, action: .unflag, mailbox: "flagged"),
+            .act(messageId: UITestFixtures.messageId, action: .restore, mailbox: "trash"),
+            .reply(messageId: UITestFixtures.messageId, text: "Thanks", mailbox: "inbox"),
+            .notification(messageId: UITestFixtures.messageId, action: .reply, reply: "Got it", mailbox: "inbox"),
         ]
         for request in requests {
             let encoded = try WatchMailChrome.encode(request)
@@ -201,6 +201,36 @@ final class WatchMailTests: XCTestCase {
         XCTAssertEqual(ready.unreadCount, 3)
         XCTAssertEqual(ready.openedMessageId, "msg_uitest_archive")
         XCTAssertEqual(ready.rows.map(\.id), ["msg_uitest_archive"])
+    }
+
+    func testUnreachableRepliesAndMutationsAreNotQueued() {
+        let refresh = WatchRequest.refresh(mailbox: "archive")
+        XCTAssertTrue(refresh.mayQueueWhenUnreachable)
+        XCTAssertTrue(refresh.acceptedFromQueuedTransfer)
+
+        let mutations: [WatchRequest] = [
+            .open(messageId: UITestFixtures.messageId, mailbox: "archive"),
+            .act(messageId: UITestFixtures.messageId, action: .archive, mailbox: "archive"),
+            .act(messageId: UITestFixtures.messageId, action: .trash, mailbox: "trash"),
+            .act(messageId: UITestFixtures.messageId, action: .markRead, mailbox: "inbox"),
+            .reply(messageId: UITestFixtures.messageId, text: "Thanks", mailbox: "inbox"),
+            .notification(messageId: UITestFixtures.messageId, action: .reply, reply: "Got it", mailbox: "inbox"),
+            .notification(messageId: UITestFixtures.messageId, action: .archive, reply: nil, mailbox: "inbox"),
+        ]
+        for request in mutations {
+            XCTAssertFalse(request.mayQueueWhenUnreachable, request.kind)
+            XCTAssertFalse(request.acceptedFromQueuedTransfer, request.kind)
+        }
+    }
+
+    func testExplicitMailboxSurvivesAnIPhoneRestart() {
+        // After a restart the phone remembers Inbox. The Watch is still on Archive and says so.
+        let remembered = WatchMailbox.inbox
+        let requested = WatchRequest.act(messageId: "msg_uitest_archive", action: .markRead, mailbox: "archive")
+        let updated = WatchMailbox(rawValue: requested.mailbox) ?? remembered
+        XCTAssertEqual(updated, .archive)
+        XCTAssertEqual(WatchMailChrome.mailboxAfterAction(current: updated), .archive)
+        XCTAssertEqual(WatchRequest.refresh(mailbox: "trash").mailbox, "trash")
     }
 
     func testActionsKeepTheMailboxTheWatchIsShowing() {

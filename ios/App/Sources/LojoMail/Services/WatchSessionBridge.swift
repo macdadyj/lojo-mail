@@ -27,7 +27,7 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
     }
 
     func handleNotification(messageId: String, action: WatchNotificationAction, reply: String?) async {
-        _ = await respond(to: .notification(messageId: messageId, action: action, reply: reply))
+        _ = await respond(to: .notification(messageId: messageId, action: action, reply: reply, mailbox: mailbox.rawValue))
     }
 
     func publish() {
@@ -72,12 +72,17 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        // Queued Watch actions arrive here when the phone was unreachable. Decode before the actor hop.
+        // Decode before the actor hop. Queued mutations and replies are dropped; only a refresh may run later.
         let request = WatchMailChrome.decodeRequest(userInfo)
         Task { @MainActor in
+            guard let request, request.acceptedFromQueuedTransfer else { return }
             _ = await self.respond(to: request)
             self.publish()
         }
+    }
+
+    private func remember(_ mailbox: String) {
+        self.mailbox = WatchMailbox(rawValue: mailbox) ?? self.mailbox
     }
 
     private func respond(to request: WatchRequest?) async -> WatchReplyPayload {
@@ -102,13 +107,17 @@ final class WatchSessionBridge: NSObject, WCSessionDelegate {
             }
             publish()
             return .snapshot(makeSnapshot(model: model, mailbox: box, state: currentState(model)))
-        case .open(let messageId):
+        case .open(let messageId, let mailbox):
+            remember(mailbox)
             return await open(messageId, model: model)
-        case .act(let messageId, let action):
+        case .act(let messageId, let action, let mailbox):
+            remember(mailbox)
             return await act(messageId, action, model: model)
-        case .reply(let messageId, let text):
+        case .reply(let messageId, let text, let mailbox):
+            remember(mailbox)
             return await reply(messageId, text, model: model)
-        case .notification(let messageId, let action, let replyText):
+        case .notification(let messageId, let action, let replyText, let mailbox):
+            remember(mailbox)
             switch action {
             case .markRead:
                 return await act(messageId, .markRead, model: model)

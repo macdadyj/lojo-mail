@@ -287,10 +287,10 @@ public struct WatchSnapshot: Codable, Sendable, Equatable {
 
 public enum WatchRequest: Codable, Sendable, Equatable {
     case refresh(mailbox: String)
-    case open(messageId: String)
-    case act(messageId: String, action: WatchMessageAction)
-    case reply(messageId: String, text: String)
-    case notification(messageId: String, action: WatchNotificationAction, reply: String?)
+    case open(messageId: String, mailbox: String)
+    case act(messageId: String, action: WatchMessageAction, mailbox: String)
+    case reply(messageId: String, text: String, mailbox: String)
+    case notification(messageId: String, action: WatchNotificationAction, reply: String?, mailbox: String)
 
     public var kind: String {
         switch self {
@@ -300,6 +300,27 @@ public enum WatchRequest: Codable, Sendable, Equatable {
         case .reply: "reply"
         case .notification: "notification"
         }
+    }
+
+    /// Mailbox the Watch is showing. The iPhone uses this after a restart, when its remembered mailbox is Inbox.
+    public var mailbox: String {
+        switch self {
+        case .refresh(let mailbox), .open(_, let mailbox), .act(_, _, let mailbox), .reply(_, _, let mailbox), .notification(_, _, _, let mailbox):
+            mailbox
+        }
+    }
+
+    /// Only a refresh may be queued while the iPhone is unreachable. Replies and mutations must fail immediately.
+    public var mayQueueWhenUnreachable: Bool {
+        switch self {
+        case .refresh: true
+        case .open, .act, .reply, .notification: false
+        }
+    }
+
+    /// Queued `transferUserInfo` deliveries may refresh a snapshot. Mutations and replies are ignored.
+    public var acceptedFromQueuedTransfer: Bool {
+        mayQueueWhenUnreachable
     }
 }
 
