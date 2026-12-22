@@ -181,27 +181,31 @@ final class WatchMailUITests: XCTestCase {
         return app.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
     }
 
-    /// A swipe jumps past the short rows under Gate sensor. The Digital Crown moves the list a little at a time.
+    /// A full swipe skips the row under the one just opened. A short drag moves the list by about one row.
     private func revealInboxRow(_ app: XCUIApplication, id: String, subject: String) -> XCUIElement {
         var row = inboxRow(app, id: id, subject: subject)
-        // Negative crown delta scrolls the list downward, toward later messages.
-        for _ in 0..<20 where !row.exists {
-            XCUIDevice.shared.rotateDigitalCrown(delta: -0.15, velocity: .slow)
+        for _ in 0..<12 where !row.exists {
+            dragList(app, up: true)
             row = inboxRow(app, id: id, subject: subject)
         }
-        for _ in 0..<20 where !row.exists {
-            XCUIDevice.shared.rotateDigitalCrown(delta: 0.15, velocity: .slow)
+        for _ in 0..<12 where !row.exists {
+            dragList(app, up: false)
             row = inboxRow(app, id: id, subject: subject)
         }
         return row
     }
 
     private func scrollUntil(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<16 where !element.exists {
-            XCUIDevice.shared.rotateDigitalCrown(delta: -0.2, velocity: .slow)
+        for _ in 0..<12 where !element.exists {
+            dragList(app, up: true)
         }
-        for _ in 0..<8 where !element.exists {
-            app.swipeUp(velocity: .slow)
-        }
+    }
+
+    private func dragList(_ app: XCUIApplication, up: Bool) {
+        let startY = up ? 0.72 : 0.38
+        let endY = up ? 0.52 : 0.62
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 }
