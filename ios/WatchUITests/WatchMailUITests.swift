@@ -33,6 +33,7 @@ final class WatchMailUITests: XCTestCase {
         let app = launch()
         tap(app, "watch.mailboxes")
         for mailbox in ["inbox", "unread", "flagged", "archive", "trash"] {
+            scrollUntil(app.buttons["watch.mailbox.\(mailbox)"].firstMatch, in: app)
             tap(app, "watch.mailbox.\(mailbox)")
             XCTAssertTrue(app.buttons["watch.mailboxes"].waitForExistence(timeout: 4))
             if mailbox != "trash" && mailbox != "archive" {
@@ -44,8 +45,9 @@ final class WatchMailUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.row.msg_uitest_archive"].waitForExistence(timeout: 6))
         app.buttons["watch.row.msg_uitest_archive"].tap()
         XCTAssertTrue(app.staticTexts["watch.body"].waitForExistence(timeout: 6) || app.staticTexts["This message is in Archive."].waitForExistence(timeout: 4))
-        app.navigationBars.buttons.firstMatch.tap()
+        goBack(app)
         tap(app, "watch.mailboxes")
+        scrollUntil(app.buttons["watch.mailbox.trash"].firstMatch, in: app)
         tap(app, "watch.mailbox.trash")
         XCTAssertTrue(app.buttons["watch.row.msg_uitest_trash"].waitForExistence(timeout: 6))
         app.buttons["watch.row.msg_uitest_trash"].tap()
@@ -118,12 +120,12 @@ final class WatchMailUITests: XCTestCase {
             "msg_uitest_html",
         ]
         for id in rows {
-            let row = app.buttons["watch.row.\(id)"]
-            scrollUntil(row, in: app)
+            let row = app.buttons["watch.row.\(id)"].firstMatch
+            reveal(row, in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 4), id)
             row.tap()
-            XCTAssertTrue(app.buttons["watch.action.archive"].waitForExistence(timeout: 6), id)
-            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(app.buttons["watch.action.archive"].waitForExistence(timeout: 8), id)
+            goBack(app)
         }
     }
 
@@ -164,8 +166,25 @@ final class WatchMailUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.reply"].waitForExistence(timeout: 6))
     }
 
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        if back.waitForExistence(timeout: 4) {
+            back.tap()
+        } else {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(app.buttons["watch.mailboxes"].firstMatch.waitForExistence(timeout: 6))
+    }
+
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<6 where !element.exists {
+            app.swipeDown()
+        }
+        scrollUntil(element, in: app)
+    }
+
     private func scrollUntil(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<8 where !element.exists {
+        for _ in 0..<10 where !element.exists {
             app.swipeUp()
         }
     }
