@@ -61,10 +61,13 @@ struct WatchRootView: View {
 
     private var messageList: some View {
         List {
-            if model.state == .disconnected || model.state == .missingKey {
-                Text(model.state.detail)
+            if let statusMessage = model.statusMessage {
+                Text(statusMessage)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+            }
+            if model.state == .disconnected || model.state == .missingKey {
+                Text(model.state.title)
+                    .font(.footnote)
                     .accessibilityIdentifier(model.state.identifier)
             }
             if model.rows.isEmpty {
@@ -88,15 +91,15 @@ struct WatchRootView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(model.state.title)
                 .font(.headline)
-            Text(model.state.detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(model.state.identifier)
             Button("Try again") {
                 Task { await model.refresh() }
             }
             .accessibilityIdentifier(WatchMailChrome.statusRetryIdentifier)
+            Text(model.state.detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        .accessibilityIdentifier(model.state.identifier)
         .padding(.horizontal, 4)
     }
 }

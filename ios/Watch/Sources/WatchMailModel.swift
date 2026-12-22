@@ -163,6 +163,7 @@ final class WatchMailModel {
             confirmingReply = false
             replyText = ""
             statusMessage = "Reply sent"
+            self.opened = nil
             applyFixture()
             return
         }

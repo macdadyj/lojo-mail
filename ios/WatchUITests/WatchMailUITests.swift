@@ -31,24 +31,22 @@ final class WatchMailUITests: XCTestCase {
 
     func testMailboxesOpenInboxUnreadFlaggedArchiveAndTrash() {
         let app = launch()
-        app.buttons["watch.mailboxes"].tap()
+        tap(app, "watch.mailboxes")
         for mailbox in ["inbox", "unread", "flagged", "archive", "trash"] {
-            let button = app.buttons["watch.mailbox.\(mailbox)"]
-            XCTAssertTrue(button.waitForExistence(timeout: 6), mailbox)
-            button.tap()
+            tap(app, "watch.mailbox.\(mailbox)")
             XCTAssertTrue(app.buttons["watch.mailboxes"].waitForExistence(timeout: 4))
             if mailbox != "trash" && mailbox != "archive" {
                 XCTAssertTrue(app.buttons["watch.row.msg_uitest_gate"].waitForExistence(timeout: 4) || app.staticTexts["No messages"].exists || mailbox == "unread")
             }
-            app.buttons["watch.mailboxes"].tap()
+            tap(app, "watch.mailboxes")
         }
-        app.buttons["watch.mailbox.archive"].tap()
+        tap(app, "watch.mailbox.archive")
         XCTAssertTrue(app.buttons["watch.row.msg_uitest_archive"].waitForExistence(timeout: 6))
         app.buttons["watch.row.msg_uitest_archive"].tap()
         XCTAssertTrue(app.staticTexts["watch.body"].waitForExistence(timeout: 6) || app.staticTexts["This message is in Archive."].waitForExistence(timeout: 4))
         app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["watch.mailboxes"].tap()
-        app.buttons["watch.mailbox.trash"].tap()
+        tap(app, "watch.mailboxes")
+        tap(app, "watch.mailbox.trash")
         XCTAssertTrue(app.buttons["watch.row.msg_uitest_trash"].waitForExistence(timeout: 6))
         app.buttons["watch.row.msg_uitest_trash"].tap()
         XCTAssertTrue(app.buttons["watch.action.restore"].waitForExistence(timeout: 6))
@@ -112,8 +110,7 @@ final class WatchMailUITests: XCTestCase {
 
     func testRefreshAndEveryVisibleInboxRow() {
         let app = launch()
-        XCTAssertTrue(app.buttons["watch.refresh"].waitForExistence(timeout: 6))
-        app.buttons["watch.refresh"].tap()
+        tap(app, "watch.refresh")
         let rows = [
             "msg_uitest_gate",
             "msg_uitest_gate_camera",
@@ -136,11 +133,10 @@ final class WatchMailUITests: XCTestCase {
             if state == "disconnected" || state == "missingKey" {
                 XCTAssertTrue(app.staticTexts["watch.status.\(state)"].waitForExistence(timeout: 6) || app.buttons["watch.row.msg_uitest_gate"].waitForExistence(timeout: 6), state)
             } else {
-                XCTAssertTrue(app.staticTexts["watch.status.\(state)"].waitForExistence(timeout: 6) || app.otherElements["watch.status.\(state)"].waitForExistence(timeout: 2), state)
-                XCTAssertTrue(app.buttons["watch.status.retry"].waitForExistence(timeout: 4), state)
-                app.buttons["watch.status.retry"].tap()
+                XCTAssertTrue(app.staticTexts["watch.status.\(state)"].waitForExistence(timeout: 8), state)
+                tap(app, "watch.status.retry")
             }
-            XCTAssertTrue(app.buttons["watch.refresh"].waitForExistence(timeout: 4), state)
+            XCTAssertTrue(app.buttons["watch.refresh"].firstMatch.waitForExistence(timeout: 4), state)
             app.terminate()
         }
     }
@@ -153,6 +149,12 @@ final class WatchMailUITests: XCTestCase {
         }
         app.launch()
         return app
+    }
+
+    private func tap(_ app: XCUIApplication, _ identifier: String) {
+        let button = app.buttons[identifier].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 8), identifier)
+        button.tap()
     }
 
     private func openGate(_ app: XCUIApplication) {
