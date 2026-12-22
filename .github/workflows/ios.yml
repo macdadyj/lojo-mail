@@ -80,14 +80,10 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM=""
 
-      # Same runner as the unit tests. A second macOS job was cancelled after waiting 15 minutes for a runner.
+      # Same runner as the unit tests. Watch tests are a sibling job so a flaky phone UI run does not skip them.
       - name: Phone UI tests
         working-directory: ios
         run: scripts/phone-ui-test.sh
-
-      - name: Watch unit and UI tests
-        working-directory: ios
-        run: scripts/watch-ui-test.sh
 
       - name: Upload phone UI screenshots
         if: always()
@@ -96,6 +92,35 @@ jobs:
           name: phone-ui-screenshots
           path: ios/build/phone-ui-screenshots
           if-no-files-found: warn
+
+  watchos:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.6.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [[ -d /Applications/Xcode_26.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.app
+          else
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Watch unit and UI tests
+        working-directory: ios
+        run: scripts/watch-ui-test.sh
 
       - name: Upload Watch UI screenshots
         if: always()
@@ -106,7 +131,7 @@ jobs:
           if-no-files-found: warn
 
   testflight:
-    needs: [ios]
+    needs: [ios, watchos]
     if: github.event_name != 'pull_request'
     concurrency:
       group: testflight-${{ github.repository }}
@@ -176,10 +201,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM=""
-
-      - name: Watch unit and UI tests
-        working-directory: ios
-        run: scripts/watch-ui-test.sh
 
       - name: Archive and upload to TestFlight
         env:

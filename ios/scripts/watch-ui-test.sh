@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Watch unit tests and UI tests. TestFlight waits for the iOS workflow that runs this script.
+# Watch unit tests and UI tests. The watchos job in the iOS workflow runs this script.
+# TestFlight waits for that job and for the iPhone job.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
