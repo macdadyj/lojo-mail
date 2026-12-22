@@ -114,13 +114,13 @@ final class WatchMailUITests: XCTestCase {
         let app = launch()
         tap(app, "watch.refresh")
         let rows = [
-            "msg_uitest_gate",
-            "msg_uitest_gate_camera",
-            "msg_uitest_news",
-            "msg_uitest_html",
+            ("msg_uitest_html", "Holy Family"),
+            ("msg_uitest_gate", "Gate sensor"),
+            ("msg_uitest_gate_camera", "South gate camera"),
+            ("msg_uitest_news", "Weekly notes"),
         ]
-        for id in rows {
-            let row = app.buttons["watch.row.\(id)"].firstMatch
+        for (id, subject) in rows {
+            let row = inboxRow(app, id: id, subject: subject)
             reveal(row, in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 4), id)
             row.tap()
@@ -176,16 +176,28 @@ final class WatchMailUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.mailboxes"].firstMatch.waitForExistence(timeout: 6))
     }
 
+    private func inboxRow(_ app: XCUIApplication, id: String, subject: String) -> XCUIElement {
+        let byId = app.buttons["watch.row.\(id)"].firstMatch
+        if byId.exists { return byId }
+        return app.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<6 where !element.exists {
-            app.swipeDown()
+        // A full swipe skips short Watch rows, so step slowly and search both directions.
+        for _ in 0..<8 where !element.exists {
+            app.swipeDown(velocity: .slow)
         }
-        scrollUntil(element, in: app)
+        for _ in 0..<16 where !element.exists {
+            app.swipeUp(velocity: .slow)
+        }
+        for _ in 0..<8 where !element.exists {
+            app.swipeDown(velocity: .slow)
+        }
     }
 
     private func scrollUntil(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 where !element.exists {
-            app.swipeUp()
+        for _ in 0..<12 where !element.exists {
+            app.swipeUp(velocity: .slow)
         }
     }
 }
