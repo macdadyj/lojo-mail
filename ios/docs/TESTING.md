@@ -6,7 +6,9 @@
 USB import, test mode staying off unless chosen, the envelope key surviving session expiry, an app update,
 and relaunch (`UnlockAndPersistenceTests`), and that Review is not a tab (`AppChromeTests`, `ReviewQueueTests`). Linux CI also runs `ios/scripts/archive-upload.sh --self-test`. Linux CI runs `ios/scripts/test-core.sh`.
 The macOS **iOS** workflow generates the Xcode project, runs the same core tests on a simulator, then runs UI tests
-that tap every screen. Those UI tests gate TestFlight. They launch with `-LojoMailUITest` (an in-memory mailbox).
+that tap every screen. A separate **watchos** job runs first and executes Watch unit and UI tests
+(`ios/scripts/watch-ui-test.sh`). The iPhone job still runs if the Watch job fails. Both jobs gate TestFlight.
+Watch UI tests launch with `-LojoMailWatchUITest` and an in-memory mailbox. Status screens use `-LojoMailWatchState`. They launch with `-LojoMailUITest` (an in-memory mailbox).
 That path does not write the Keychain, does not turn on test mode, and does not delete the envelope key.
 
 - **Offline**: envelopes sealed by `packages/core/src/envelope.ts` open in Swift (body, 70 KB attachment); wrong

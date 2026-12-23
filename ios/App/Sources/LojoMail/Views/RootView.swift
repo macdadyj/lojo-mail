@@ -31,6 +31,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             obscured = phase != .active
             if phase == .background && model.appLockEnabled { locked = true }
+            model.watchAppLocked = locked || (obscured && model.appLockEnabled)
+            WatchSessionBridge.shared.publish()
             if phase == .active {
                 model.restoreAfterForeground()
                 if locked { Task { await unlock() } }
@@ -38,6 +40,8 @@ struct RootView: View {
         }
         .onAppear {
             if model.appLockEnabled { locked = true; Task { await unlock() } }
+            model.watchAppLocked = locked
+            WatchSessionBridge.shared.publish()
             applyLaunchTab()
         }
         .onChange(of: model.openThreadRequest) { _, id in if id != nil { pane = .mail } }
@@ -243,12 +247,24 @@ struct RootView: View {
     }
 
     private func unlock() async {
-        guard model.appLockEnabled else { locked = false; return }
+        guard model.appLockEnabled else {
+            locked = false
+            model.watchAppLocked = false
+            WatchSessionBridge.shared.publish()
+            return
+        }
         let context = LAContext()
         var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { locked = false; return }
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            locked = false
+            model.watchAppLocked = false
+            WatchSessionBridge.shared.publish()
+            return
+        }
         if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock LOJO Mail")) == true {
             withAnimation(Theme.spring) { locked = false }
+            model.watchAppLocked = false
+            WatchSessionBridge.shared.publish()
         }
     }
 }

@@ -274,6 +274,14 @@ public enum UITestFixtures {
         """)
     }
 
+    public static func archive() throws -> [Message] {
+        try decodeMessages("""
+        [
+          {"id":"msg_uitest_archive","threadId":"thr_uitest_archive","folder":"archive","origin":"inbound","from":{"email":"lee@example.com","name":"Lee"},"to":[{"email":"lojo@cyberphysical.us"}],"subject":"Filed note","date":"2026-10-11T12:00:00.000Z","snippet":"This message is in Archive.","unread":false,"labels":[],"attachments":[],"locked":false,"text":"This message is in Archive."}
+        ]
+        """)
+    }
+
     public static func trash() throws -> [Message] {
         try decodeMessages("""
         [

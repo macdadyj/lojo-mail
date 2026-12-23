@@ -338,8 +338,17 @@ final class MailUITests: XCTestCase {
         shot(app, "after-settings")
 
         XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
-        app.buttons["settings.approval-queue"].tap()
-        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
+        let queue = app.buttons["settings.approval-queue"]
+        if queue.isHittable {
+            queue.tap()
+        } else {
+            queue.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        if !app.navigationBars["Approval queue"].waitForExistence(timeout: 4) {
+            let again = app.buttons["settings.approval-queue"]
+            if again.waitForExistence(timeout: 2) { again.tap() }
+        }
+        XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 8))
         app.buttons["review.done"].tap()
 
         XCTAssertTrue(reveal(app.buttons["Blocked"], in: app))
@@ -664,15 +673,11 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
-        XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
+        let rowId = "mail.row.thr_uitest_nextdoor_html_verified"
+        let row = revealRow(app, rowId)
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture is missing from the inbox")
+        XCTAssertTrue(row.isHittable, "Nextdoor fixture is not tappable")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {

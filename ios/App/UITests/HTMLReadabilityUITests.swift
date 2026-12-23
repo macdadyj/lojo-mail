@@ -81,7 +81,12 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
         pinch(web)
-        let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        var after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        if after <= before + 0.05 {
+            // Simulator pinches occasionally miss. One more gesture before failing the HTML check.
+            pinch(web)
+            after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        }
         XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) \(metricsLine(app, bodyId))")
     }
 

@@ -18,6 +18,7 @@ signed with a free Apple ID and installed over USB, the same way as
 
 ## What it does
 
+- **Apple Watch**: companion app with Inbox, Unread, Flagged, Archive and Trash; readable bodies; Archive, Trash, Read, Flag and Reply; notifications with Mark as Read, Archive and Reply; unread complication. Sync goes through the iPhone. See TestFlight notes for the Watch App IDs.
 - **Mail**: Inbox, Sent, Drafts, Trash, Junk and Archive; conversations grouped by thread; pull to refresh; search
   (filters the loaded list as you type, searches the server on Return); swipe to mark read, star, archive, trash
   (soft delete, restorable for the retention period) and restore; Move to any folder from the context menu.
@@ -117,8 +118,8 @@ ios/scripts/test-core.sh --live-write  # + mail actions, kill switches, and one 
 ios/scripts/archive-upload.sh --self-test  # build-number offset and ASC key decode (no secrets)
 ```
 
-Push and pull request CI also generate the Xcode project and run simulator unit + UI tests. Those UI tests
-(`-LojoMailUITest`) walk every screen and gate TestFlight. A push to `main` uploads `com.lojo.Mail` after they pass.
+Push and pull request CI also generate the Xcode project and run simulator unit + UI tests, including the Watch app.
+Those UI tests (`-LojoMailUITest`, `-LojoMailWatchUITest`) walk every screen and gate TestFlight. A push to `main` uploads `com.lojo.Mail` after they pass.
 See [docs/TESTFLIGHT.md](docs/TESTFLIGHT.md). Sideload over USB is unchanged (`deploy-phone.sh`).
 
 ## Screenshots (dark mode)

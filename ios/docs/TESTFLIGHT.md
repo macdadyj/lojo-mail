@@ -8,18 +8,18 @@ The free team `N9H4648NB9` cannot be used on App Store Connect.
 
 ## What you do in Apple Developer and App Store Connect
 
-Do this once. The GitHub Action cannot create the App ID or the App Store Connect app record.
+Do this once. The GitHub Action cannot create the App ID or the App Store Connect app record. The Watch companion adds more App IDs. Pull request CI builds and tests without signing. The TestFlight upload on `main` needs every App ID below, plus the App Group, before archive signing can succeed. No new GitHub secret is required: the existing App Store Connect API key fetches or creates an App Store profile per bundle id.
 
-### 1. Create the App ID
+### 1. Create the App IDs
 
 1. Open [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) while signed into the **paid** Apple Developer team (the same team as Watch Remote, not the free `N9H4648NB9` team).
-2. Click **+**.
-3. Select **App IDs** → **Continue**.
-4. Select **App** → **Continue**.
-5. Description: `LOJO Mail`.
-6. Bundle ID: **Explicit** → `com.lojo.Mail`.
-7. Capabilities: leave them off. Background fetch is an Info.plist key. Push is still not used.
-8. **Continue** → **Register**.
+2. Register an App Group: **Identifiers** → **+** → **App Groups** → `group.com.lojo.Mail`.
+3. Create or edit the iPhone App ID **Explicit** `com.lojo.Mail`. Enable **App Groups** and attach `group.com.lojo.Mail`. Background fetch stays an Info.plist key. Push is still not used.
+4. Create Watch App ID **Explicit** `com.lojo.Mail.watchkitapp`. Enable **App Groups** and attach `group.com.lojo.Mail`.
+5. Create Watch widget App ID **Explicit** `com.lojo.Mail.watchkitapp.widgets`. Enable **App Groups** and attach `group.com.lojo.Mail`.
+6. The App Store Connect API can create profiles for those bundle ids. It cannot attach an App Group to an App ID. Do that in the developer portal, then let the next TestFlight run mint fresh profiles.
+
+The existing iOS app record stays `com.lojo.Mail`. The Watch app ships inside that iPhone archive under `Watch/LojoMailWatch.app`. Do not create a separate App Store Connect app for the Watch bundle id.
 
 ### 2. Create the app record
 

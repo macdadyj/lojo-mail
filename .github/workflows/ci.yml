@@ -47,3 +47,4 @@ jobs:
         with:
           swift-version: "6.0.3"
       - run: bash ios/scripts/test-core.sh
+      - run: python3 ios/scripts/patch-watch-embed.py --self-test
