@@ -29,7 +29,7 @@ export { cosineInt8, packVector, rankVectors, unpackVector, vectorTag } from "./
 export type { VectorRow } from "./ai/vectors.ts";
 export type { Embedder, EmbedPurpose, LlmClient, LlmCompletion, LlmEmbedding, LlmRequest, ProviderSecrets } from "./ai/types.ts";
 export { APPROVAL_TTL_MS, approvalContentHash, hashApprovalToken, newApprovalToken, sameHash } from "./approval.ts";
-export { FsBlobStore, MemoryBlobStore, RULES_HISTORY_KEY, RULES_KEY, aiContextKey, attachmentKey, bodyKey, botCopyKey, draftAttachmentKey } from "./blob/store.ts";
+export { FsBlobStore, MemoryBlobStore, PRESIGN_ABOVE_BYTES, PRESIGN_EXPIRES_SECONDS, RULES_HISTORY_KEY, RULES_KEY, aiContextKey, attachmentKey, bodyKey, botCopyKey, draftAttachmentKey, presignedIfLarge } from "./blob/store.ts";
 export { BotAdmin, botScopes } from "./bots/admin.ts";
 export {
   applySendGrantExpiry,
@@ -53,7 +53,7 @@ export {
 export type { ChatSendLimits } from "./bots/chat-send.ts";
 export type { BotAdminDeps, BotRegistryView } from "./bots/admin.ts";
 export { activeBotKey, botBackfillCandidates, botBodyContext, readBotCopy, sealBotCopy, storeBotCopy } from "./bots/copies.ts";
-export type { BotBody } from "./bots/copies.ts";
+export type { BotBody, BotCopyPayload } from "./bots/copies.ts";
 export {
   BOT_SCOPES,
   BOT_TOKEN_PREFIX,
@@ -111,7 +111,7 @@ export { newId, sha256, utcDay, normalizeMessageId } from "./ids.ts";
 export { embedForStorage, embeddingInput, ingestRaw, messageIdFor, refreshThread, threadParticipants } from "./ingest.ts";
 export type { IngestDeps, IngestOptions, IngestResult } from "./ingest.ts";
 export { Mailbox } from "./mailbox.ts";
-export type { AttachmentPayload, DraftInput, DraftPatch, MailboxDeps, ReviewedDraft, ViewOptions } from "./mailbox.ts";
+export type { AttachmentPayload, BodyEnvelopePayload, DraftInput, DraftPatch, MailboxDeps, ReviewedDraft, ViewOptions } from "./mailbox.ts";
 export { isBulk } from "./mime/bulk.ts";
 export { buildMimeEntity, buildRawMessage, cleanContentType, cleanEmail, cleanHeaderValue, encodeHeaderText, formatAddress, mimeParameter } from "./mime/compose.ts";
 export { htmlToText, snippetFrom } from "./mime/html.ts";

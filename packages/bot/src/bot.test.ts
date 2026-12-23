@@ -9,7 +9,7 @@ import { LOJO_TEST_RECIPIENT, type DraftView } from "@lojo/core";
 import { fixture } from "@lojo/core/testing";
 import { TEST_PASSPHRASE, testApp } from "@lojo/api/testing";
 import { runAdmin, type AdminIo } from "./admin.ts";
-import type { FetchLike } from "./api.ts";
+import { BotApi, type FetchLike } from "./api.ts";
 import { opArgs, parseArgv } from "./args.ts";
 import { apiUrlFrom, BotConfigError, readPrivateFile, writePrivateFile } from "./config.ts";
 import { digestStatePath } from "./digest.ts";
@@ -416,4 +416,20 @@ test("add_contact is advertised, drafts to the new address, and the kill switch 
   await admin(app, "kill-switch", ["on"]);
   await assert.rejects(runOp("add_contact", { email: "ada@elsewhere.example", name: "Ada" }, ctx), /Bot access is switched off/);
   assert.equal(await app.store.getContact("ada@elsewhere.example"), null);
+});
+
+test("a presigned bot-copy or body link is fetched without the bearer", async () => {
+  const envelope = { v: 2, ct: "sealed" };
+  const seen: Array<{ url: string; authorization: string | undefined }> = [];
+  const api = new BotApi("https://api.example", "bot-token", async (url, init) => {
+    const headers = init.headers as Record<string, string> | undefined;
+    seen.push({ url, authorization: headers?.authorization });
+    if (url.startsWith("https://s3.test/")) return new Response(JSON.stringify(envelope), { status: 200 });
+    return new Response(JSON.stringify({ id: "msg_1", url: "https://s3.test/objects/msg_1.bin", size: 8_000_000 }), { status: 200 });
+  });
+  const body = await api.getEnvelope<{ envelope?: typeof envelope; url?: string }>("/v1/messages/msg_1/body");
+  assert.deepEqual(body.envelope, envelope);
+  assert.equal(seen[0]?.authorization, "Bearer bot-token");
+  assert.equal(seen[1]?.url, "https://s3.test/objects/msg_1.bin");
+  assert.equal(seen[1]?.authorization, undefined);
 });

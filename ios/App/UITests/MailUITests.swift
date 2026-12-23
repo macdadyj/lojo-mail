@@ -387,6 +387,20 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(picker.exists, "Appearance disappeared after switching")
     }
 
+    func testLargeBodyMessageOpensAndRenders() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        let row = revealRow(app, "mail.row.thr_uitest_large_body")
+        XCTAssertTrue(row.waitForExistence(timeout: 6), "The large-body conversation is missing from the inbox")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 6))
+        let body = app.textViews["mail.message.body.msg_uitest_large_body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 6), "The large message body did not render")
+        let shown = body.label + " " + ((body.value as? String) ?? "")
+        XCTAssertTrue(shown.contains("LARGEBODY-RENDER-OK"), "Large body text is missing: \(shown.prefix(200))")
+        shot(app, "large-body")
+    }
+
     func testEmptyInboxIsCalm() {
         let app = launch(extra: ["-LojoMailUITestScreen", "empty"])
         let empty = app.descendants(matching: .any)["mail.empty"]
