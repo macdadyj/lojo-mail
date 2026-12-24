@@ -679,6 +679,7 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
+        // Re-query after each swipe: a dock-clearing scroll can recycle the row.
         var row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
