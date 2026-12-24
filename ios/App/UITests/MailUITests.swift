@@ -387,6 +387,7 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(picker.exists, "Appearance disappeared after switching")
     }
 
+    /// Opens the long fixture body and checks that the text is on screen.
     func testLargeBodyMessageOpensAndRenders() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
