@@ -337,7 +337,7 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(build.label.contains("build"), "unexpected build line: \(build.label)")
         shot(app, "after-settings")
 
-        XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
+        XCTAssertTrue(revealClearOfDock(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
         app.buttons["settings.approval-queue"].tap()
         XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
         app.buttons["review.done"].tap()
@@ -390,16 +390,14 @@ final class MailUITests: XCTestCase {
     /// Opens the long fixture body and checks that the text is on screen.
     /// The fixture stays off the default inbox so the other phone UI tests keep the same list.
     func testLargeBodyMessageOpensAndRenders() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-LojoMailUITest", "-LojoMailUITestScreen", "thread"]
-        app.launchEnvironment = ["LOJO_THREAD": "thr_uitest_large_body"]
-        app.launch()
+        let app = launch(extra: ["-LojoMailUITestScreen", "thread"], environment: ["LOJO_THREAD": "thr_uitest_large_body"])
         XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 8))
         let body = app.textViews["mail.message.body.msg_uitest_large_body"]
         XCTAssertTrue(reveal(body, in: app, swipes: 4), "The large message body did not render")
         let shown = body.label + " " + ((body.value as? String) ?? "")
         XCTAssertTrue(shown.contains("LARGEBODY-RENDER-OK"), "Large body text is missing: \(shown.prefix(200))")
         shot(app, "large-body")
+        app.terminate()
     }
 
     func testEmptyInboxIsCalm() {
@@ -929,11 +927,13 @@ final class MailUITests: XCTestCase {
         return row.waitForExistence(timeout: 2)
     }
 
-    private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {
+    private func launch(extra: [String] = [], appearance: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         var args = ["-LojoMailUITest"] + extra
         if let appearance { args += ["-lojoAppearance", appearance] }
         app.launchArguments = args
+        // A previous test's LOJO_THREAD or LOJO_DRAFT must not leak into this launch.
+        app.launchEnvironment = environment
         app.launch()
         return app
     }
@@ -968,6 +968,31 @@ final class MailUITests: XCTestCase {
     @discardableResult
     private func revealUp(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) -> Bool {
         scroll(element, in: app, swipes: swipes, down: true)
+    }
+
+    /// Settings rows can exist while the dock covers the tap point. Keep scrolling until the row is hittable and clear of the dock.
+    private func revealClearOfDock(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 8) -> Bool {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<swipes {
+            if element.exists {
+                let frame = element.frame
+                let clear = element.isHittable
+                    && frame.height > 20
+                    && frame.minY > window.minY + 64
+                    && frame.maxY < window.maxY - 140
+                if clear { return true }
+                if frame.midY >= window.midY {
+                    app.swipeUp()
+                } else {
+                    app.swipeDown()
+                }
+            } else {
+                app.swipeDown()
+            }
+        }
+        guard element.exists else { return false }
+        let frame = element.frame
+        return element.isHittable && frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64
     }
 
     private func hasLabel(_ app: XCUIApplication, _ label: String) -> Bool {

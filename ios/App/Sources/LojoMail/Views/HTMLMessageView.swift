@@ -275,7 +275,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         fileprivate func measure(_ webView: WKWebView) async {
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
                 let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
-                publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
+                let json = Self.object(zoomed) ?? lastJSON
+                // A wide message can zoom before the first height lands. Keep the pinch, but
+                // do not leave the web view at the 44pt placeholder once the document has a height.
+                if height.wrappedValue <= 44, let measured = Self.points(json?["height"]), measured > 44 {
+                    height.wrappedValue = measured
+                }
+                publish(json, webView: webView, keepImages: true)
                 return
             }
             let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
@@ -305,7 +311,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         private func applyHeight(_ measured: CGFloat, webView: WKWebView) {
-            guard abs(webView.scrollView.zoomScale - 1) < 0.05 else { return }
+            let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
+            // Pinching should not resize an already measured message. The placeholder height still has to grow.
+            if zoomed && height.wrappedValue > 44 { return }
             guard abs(measured - height.wrappedValue) > 1 else { return }
             height.wrappedValue = measured
         }
