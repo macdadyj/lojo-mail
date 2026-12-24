@@ -48,7 +48,6 @@ public enum UITestFixtures {
         ]
         """)
         messages.append(htmlMessage())
-        messages.append(largeBodyMessage())
         messages.append(contentsOf: nextdoorMessages())
         messages.append(contentsOf: readabilityMessages())
         return messages
@@ -314,7 +313,7 @@ public enum UITestFixtures {
     }
 
     public static func thread(_ id: String) throws -> [Message] {
-        let matches = try ThreadOpen.listed(id, in: inbox() + sent() + trash())
+        let matches = try ThreadOpen.listed(id, in: inbox() + [largeBodyMessage()] + sent() + trash())
         if matches.isEmpty { throw ThreadOpenError.notFound(id) }
         return matches
     }

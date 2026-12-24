@@ -388,12 +388,12 @@ final class MailUITests: XCTestCase {
     }
 
     /// Opens the long fixture body and checks that the text is on screen.
+    /// The fixture stays off the default inbox so the other phone UI tests keep the same list.
     func testLargeBodyMessageOpensAndRenders() {
-        let app = launch()
-        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = revealRow(app, "mail.row.thr_uitest_large_body")
-        XCTAssertTrue(row.waitForExistence(timeout: 6), "The large-body conversation is missing from the inbox")
-        row.tap()
+        let app = XCUIApplication()
+        app.launchArguments = ["-LojoMailUITest", "-LojoMailUITestScreen", "thread"]
+        app.launchEnvironment = ["LOJO_THREAD": "thr_uitest_large_body"]
+        app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 8))
         let body = app.textViews["mail.message.body.msg_uitest_large_body"]
         XCTAssertTrue(reveal(body, in: app, swipes: 4), "The large message body did not render")
