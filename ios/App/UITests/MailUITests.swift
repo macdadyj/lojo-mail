@@ -337,7 +337,7 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(build.label.contains("build"), "unexpected build line: \(build.label)")
         shot(app, "after-settings")
 
-        XCTAssertTrue(revealClearOfDock(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
+        XCTAssertTrue(scrollUntilTapClear({ app.buttons["settings.approval-queue"] }, in: app), "Approval queue row is missing")
         app.buttons["settings.approval-queue"].tap()
         XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
         app.buttons["review.done"].tap()
@@ -681,17 +681,7 @@ final class MailUITests: XCTestCase {
         var row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
-            guard row.exists else {
-                app.swipeUp()
-                continue
-            }
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
+        XCTAssertTrue(scrollUntilTapClear({ matching(app, "mail.row.thr_uitest_nextdoor_html_verified") }, in: app), "Nextdoor fixture left the inbox")
         row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture left the inbox")
         row.tap()
@@ -970,29 +960,30 @@ final class MailUITests: XCTestCase {
         scroll(element, in: app, swipes: swipes, down: true)
     }
 
-    /// Settings rows can exist while the dock covers the tap point. Keep scrolling until the row is hittable and clear of the dock.
-    private func revealClearOfDock(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 8) -> Bool {
+    /// Moves a row until its center is hittable, below the navigation bar, and above the dock.
+    /// A swipe that overshoots is reversed so the row is not scrolled off the list.
+    private func scrollUntilTapClear(_ element: () -> XCUIElement, in app: XCUIApplication, swipes: Int = 10) -> Bool {
         let window = app.windows.firstMatch.frame
+        let topSafe = window.minY + 120
+        let dockTop = window.maxY - 100
         for _ in 0..<swipes {
-            if element.exists {
-                let frame = element.frame
-                let clear = element.isHittable
-                    && frame.height > 20
-                    && frame.minY > window.minY + 64
-                    && frame.maxY < window.maxY - 140
-                if clear { return true }
-                if frame.midY >= window.midY {
-                    app.swipeUp()
-                } else {
+            let row = element()
+            if row.exists {
+                let centerY = row.frame.midY
+                if centerY > topSafe && centerY < dockTop && row.isHittable { return true }
+                if centerY <= topSafe {
                     app.swipeDown()
+                } else {
+                    app.swipeUp()
                 }
             } else {
                 app.swipeDown()
             }
         }
-        guard element.exists else { return false }
-        let frame = element.frame
-        return element.isHittable && frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64
+        let row = element()
+        guard row.exists else { return false }
+        let centerY = row.frame.midY
+        return centerY > topSafe && centerY < dockTop && row.isHittable
     }
 
     private func hasLabel(_ app: XCUIApplication, _ label: String) -> Bool {
