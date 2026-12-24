@@ -679,15 +679,22 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        var row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
         for _ in 0..<8 {
+            row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+            guard row.exists else {
+                app.swipeUp()
+                continue
+            }
             let frame = row.frame
             let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
             if row.isHittable && clearOfDock { break }
             app.swipeUp()
         }
+        row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture left the inbox")
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {
