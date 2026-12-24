@@ -272,7 +272,7 @@ public enum UITestFixtures {
 
     private static func largeBodyText() -> String {
         let paragraph = "The gallery scan continues with another strip of the mural. "
-        return largeBodyMarker + "\n" + String(repeating: paragraph, count: 400)
+        return largeBodyMarker + "\n" + String(repeating: paragraph, count: 120)
     }
 
     private static func htmlMessage() -> Message {

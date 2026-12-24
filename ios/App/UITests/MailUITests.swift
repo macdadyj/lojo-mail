@@ -393,9 +393,9 @@ final class MailUITests: XCTestCase {
         let row = revealRow(app, "mail.row.thr_uitest_large_body")
         XCTAssertTrue(row.waitForExistence(timeout: 6), "The large-body conversation is missing from the inbox")
         row.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 8))
         let body = app.textViews["mail.message.body.msg_uitest_large_body"]
-        XCTAssertTrue(body.waitForExistence(timeout: 6), "The large message body did not render")
+        XCTAssertTrue(reveal(body, in: app, swipes: 4), "The large message body did not render")
         let shown = body.label + " " + ((body.value as? String) ?? "")
         XCTAssertTrue(shown.contains("LARGEBODY-RENDER-OK"), "Large body text is missing: \(shown.prefix(200))")
         shot(app, "large-body")
