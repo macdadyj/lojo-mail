@@ -276,10 +276,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             return pinchActive(webView)
         }
 
-        private static func evaluate(_ script: String, in webView: WKWebView) async -> Any? {
-            await withTaskGroup(of: Any?.self) { group in
+        private static func evaluate(_ script: String, in webView: WKWebView) async -> String? {
+            await withTaskGroup(of: String?.self) { group in
                 group.addTask { @MainActor in
-                    try? await webView.evaluateJavaScript(script)
+                    let value = try? await webView.evaluateJavaScript(script)
+                    if let text = value as? String { return text }
+                    if let text = value as? NSString { return text as String }
+                    return nil
                 }
                 group.addTask {
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
