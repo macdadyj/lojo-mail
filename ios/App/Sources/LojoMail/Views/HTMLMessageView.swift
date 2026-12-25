@@ -139,6 +139,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
+        if context.coordinator.uiTest, (host.metrics.accessibilityLabel ?? "").isEmpty {
+            host.metrics.accessibilityLabel = "ready=0 loading=1"
+        }
         view.overrideUserInterfaceStyle = interfaceStyle
         view.scrollView.pinchGestureRecognizer?.isEnabled = true
         view.accessibilityIdentifier = identifier
@@ -273,6 +276,21 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             return pinchActive(webView)
         }
 
+        private static func evaluate(_ script: String, in webView: WKWebView) async -> Any? {
+            await withTaskGroup(of: Any?.self) { group in
+                group.addTask { @MainActor in
+                    try? await webView.evaluateJavaScript(script)
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first ?? nil
+            }
+        }
+
         private static func pinchName(_ webView: WKWebView) -> String {
             guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return "none" }
             switch state {
@@ -321,9 +339,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         fileprivate func measure(_ webView: WKWebView) async {
             let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
-            // Read-only while the finger is down. fitScript during that window drops the pinch.
-            if zoomed || Self.readerInteracting(webView) {
-                let sample = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
+            // The first fit has to run even if the scroll view still looks busy.
+            // After that, stay read-only while the finger is down so fitScript cannot drop the pinch.
+            if lastFitAt > 0, zoomed || Self.readerInteracting(webView) {
+                let sample = await Self.evaluate(HTMLDocument.metricsScript, in: webView)
                 let json = Self.object(sample) ?? lastJSON
                 // A wide message can zoom before the first height lands. Keep the pinch, but
                 // do not leave the web view at the 44pt placeholder once the document has a height.
@@ -333,15 +352,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 publish(json, webView: webView, keepImages: true)
                 return
             }
-            let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
-            lastFitAt = Date().timeIntervalSince1970
-            if Self.readerInteracting(webView) {
+            let value = await Self.evaluate(HTMLDocument.fitScript, in: webView)
+            guard value != nil else {
                 scheduleMeasure(webView)
                 return
             }
+            lastFitAt = Date().timeIntervalSince1970
             let json = Self.object(value)
-            let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
             if Self.readerInteracting(webView) {
+                lastJSON = json ?? lastJSON
+                publish(lastJSON, webView: webView, keepImages: false)
+                scheduleMeasure(webView)
+                return
+            }
+            let textValue = await Self.evaluate("document.body ? document.body.innerText : ''", in: webView)
+            if Self.readerInteracting(webView) {
+                lastJSON = json ?? lastJSON
+                publish(lastJSON, webView: webView, keepImages: false)
                 scheduleMeasure(webView)
                 return
             }
