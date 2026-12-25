@@ -277,21 +277,24 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         private static func evaluate(_ script: String, in webView: WKWebView) async -> String? {
-            await withTaskGroup(of: String?.self) { group in
-                group.addTask { @MainActor in
-                    let value = try? await webView.evaluateJavaScript(script)
-                    if let text = value as? String { return text }
-                    if let text = value as? NSString { return text as String }
-                    return nil
+            // Stay on the main actor. A task-group child marked @MainActor fails the
+            // Swift 6 region isolation checker, and evaluateJavaScript must run here.
+            await withCheckedContinuation { continuation in
+                let once = ScriptOnce(continuation)
+                webView.evaluateJavaScript(script) { value, _ in
+                    once.finish(Self.text(from: value))
                 }
-                group.addTask {
+                Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
-                    return nil
+                    once.finish(nil)
                 }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first ?? nil
             }
+        }
+
+        private static func text(from value: Any?) -> String? {
+            if let text = value as? String { return text }
+            if let text = value as? NSString { return text as String }
+            return nil
         }
 
         private static func pinchName(_ webView: WKWebView) -> String {
@@ -380,7 +383,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             } else if webView.scrollView.contentSize.height > 1 {
                 applyHeight(webView.scrollView.contentSize.height, webView: webView)
             }
-            let rendered = (textValue as? String)?
+            let rendered = textValue?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let label = (rendered?.isEmpty == false ? rendered : nil) ?? MessageLinks.spokenText(plainText)
@@ -509,5 +512,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if let int = value as? Int { return CGFloat(int) }
             return nil
         }
+    }
+}
+
+/// Completes a JavaScript evaluation once, whether the script returns or the timeout wins.
+private final class ScriptOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String?, Never>?
+
+    init(_ continuation: CheckedContinuation<String?, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ value: String?) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }
