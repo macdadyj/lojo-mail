@@ -117,8 +117,22 @@ export class ApiClient {
   }
 
   async bodyEnvelope(id: string): Promise<EnvelopeBlob> {
-    const out = await this.json<{ envelope: EnvelopeBlob }>("GET", `/v1/messages/${encodeURIComponent(id)}/body`);
-    return out.envelope;
+    const out = await this.json<{ envelope?: EnvelopeBlob; url?: string }>("GET", `/v1/messages/${encodeURIComponent(id)}/body`);
+    if (out.envelope) return out.envelope;
+    if (typeof out.url === "string") return this.downloadEnvelope(out.url, "body");
+    throw new ApiError("Unexpected body response", 502);
+  }
+
+  /** Presigned S3 URL: no bearer token goes to S3. */
+  private async downloadEnvelope(url: string, what: string): Promise<EnvelopeBlob> {
+    let blob: Response;
+    try {
+      blob = await this.blobFetch(url, { method: "GET", signal: AbortSignal.timeout(this.timeoutMs) });
+    } catch {
+      throw new ApiError(`The ${what} download did not answer`, 0);
+    }
+    if (!blob.ok) throw new ApiError(`${what} download failed with HTTP ${blob.status}`, blob.status);
+    return decodeEnvelope(new Uint8Array(await blob.arrayBuffer()));
   }
 
   async attachment(id: string, attachmentId: string): Promise<AttachmentPayload> {
@@ -129,14 +143,7 @@ export class ApiClient {
     const payload: unknown = await res.json();
     if (isObject(payload) && isObject(payload.envelope)) return { kind: "envelope", envelope: payload.envelope as unknown as EnvelopeBlob };
     if (isObject(payload) && typeof payload.url === "string") {
-      let blob: Response;
-      try {
-        blob = await this.blobFetch(payload.url, { method: "GET", signal: AbortSignal.timeout(this.timeoutMs) });
-      } catch {
-        throw new ApiError("The attachment download did not answer", 0);
-      }
-      if (!blob.ok) throw new ApiError(`Attachment download failed with HTTP ${blob.status}`, blob.status);
-      return { kind: "envelope", envelope: decodeEnvelope(new Uint8Array(await blob.arrayBuffer())) };
+      return { kind: "envelope", envelope: await this.downloadEnvelope(payload.url, "attachment") };
     }
     throw new ApiError("Unexpected attachment response", 502);
   }

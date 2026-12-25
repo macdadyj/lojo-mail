@@ -17,6 +17,9 @@ public enum UITestFixtures {
     public static let sentDraftId = "drf_uitest_sent"
     public static let htmlThreadId = "thr_uitest_html"
     public static let htmlMessageId = "msg_uitest_html"
+    public static let largeBodyThreadId = "thr_uitest_large_body"
+    public static let largeBodyMessageId = "msg_uitest_large_body"
+    public static let largeBodyMarker = "LARGEBODY-RENDER-OK"
     public static let nextdoorPlainVerifiedId = "msg_uitest_nextdoor_plain_verified"
     public static let nextdoorPlainUnverifiedId = "msg_uitest_nextdoor_plain_unverified"
     public static let nextdoorHTMLVerifiedId = "msg_uitest_nextdoor_html_verified"
@@ -244,6 +247,33 @@ public enum UITestFixtures {
     }
 
     /// Promotional HTML in the text and html parts, the shape of the Dec 2026 report.
+    /// A long plain body, the same shape as a message whose sealed envelope is too big for Lambda to return inline.
+    private static func largeBodyMessage() -> Message {
+        Message(
+            id: largeBodyMessageId,
+            threadId: largeBodyThreadId,
+            folder: "inbox",
+            origin: "inbound",
+            from: Address(name: "Gallery", email: "scan@gallery.example"),
+            to: [Address(email: mailbox)],
+            subject: "Gallery scan",
+            date: "2026-09-18T09:00:00.000Z",
+            snippet: largeBodyMarker,
+            unread: false,
+            labels: [],
+            bulk: false,
+            verdicts: Verdicts(spam: "PASS", virus: "PASS", spf: "pass", dkim: "pass", dmarc: "pass"),
+            locked: false,
+            text: largeBodyMarker,
+            attachments: []
+        )
+    }
+
+    private static func largeBodyText() -> String {
+        let paragraph = "The gallery scan continues with another strip of the mural. "
+        return largeBodyMarker + "\n" + String(repeating: paragraph, count: 120)
+    }
+
     private static func htmlMessage() -> Message {
         Message(
             id: htmlMessageId,
@@ -283,7 +313,7 @@ public enum UITestFixtures {
     }
 
     public static func thread(_ id: String) throws -> [Message] {
-        let matches = try ThreadOpen.listed(id, in: inbox() + sent() + trash())
+        let matches = try ThreadOpen.listed(id, in: inbox() + [largeBodyMessage()] + sent() + trash())
         if matches.isEmpty { throw ThreadOpenError.notFound(id) }
         return matches
     }
@@ -353,6 +383,9 @@ public enum UITestFixtures {
     public static func body(for message: Message) -> SealedBody {
         if message.threadId.hasPrefix("thr_uitest_nextdoor") {
             return SealedBody(text: message.text ?? "", html: message.html)
+        }
+        if message.id == largeBodyMessageId {
+            return SealedBody(text: largeBodyText(), html: nil)
         }
         switch message.id {
         case wideMessageId:

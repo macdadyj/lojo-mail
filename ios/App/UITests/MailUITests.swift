@@ -337,7 +337,7 @@ final class MailUITests: XCTestCase {
         XCTAssertTrue(build.label.contains("build"), "unexpected build line: \(build.label)")
         shot(app, "after-settings")
 
-        XCTAssertTrue(revealUp(app.buttons["settings.approval-queue"], in: app), "Approval queue row is missing")
+        XCTAssertTrue(scrollUntilTapClear({ app.buttons["settings.approval-queue"] }, in: app), "Approval queue row is missing")
         app.buttons["settings.approval-queue"].tap()
         XCTAssertTrue(app.navigationBars["Approval queue"].waitForExistence(timeout: 6))
         app.buttons["review.done"].tap()
@@ -385,6 +385,19 @@ final class MailUITests: XCTestCase {
         app.buttons["Light"].tap()
         app.buttons["System"].tap()
         XCTAssertTrue(picker.exists, "Appearance disappeared after switching")
+    }
+
+    /// Opens the long fixture body and checks that the text is on screen.
+    /// The fixture stays off the default inbox so the other phone UI tests keep the same list.
+    func testLargeBodyMessageOpensAndRenders() {
+        let app = launch(extra: ["-LojoMailUITestScreen", "thread"], environment: ["LOJO_THREAD": "thr_uitest_large_body"])
+        XCTAssertTrue(app.descendants(matching: .any)["mail.thread.thr_uitest_large_body"].waitForExistence(timeout: 8))
+        let body = app.textViews["mail.message.body.msg_uitest_large_body"]
+        XCTAssertTrue(reveal(body, in: app, swipes: 4), "The large message body did not render")
+        let shown = body.label + " " + ((body.value as? String) ?? "")
+        XCTAssertTrue(shown.contains("LARGEBODY-RENDER-OK"), "Large body text is missing: \(shown.prefix(200))")
+        shot(app, "large-body")
+        app.terminate()
     }
 
     func testEmptyInboxIsCalm() {
@@ -664,15 +677,13 @@ final class MailUITests: XCTestCase {
     func testNextdoorMessageScrollsAndLinkRowAsks() {
         let app = launch()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
-        let row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        // Re-query after each swipe: a dock-clearing scroll can recycle the row.
+        var row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
         XCTAssertTrue(reveal(row, in: app, swipes: 8), "Nextdoor fixture is missing from the inbox")
         let window = app.windows.firstMatch.frame
-        for _ in 0..<8 {
-            let frame = row.frame
-            let clearOfDock = frame.maxY < window.maxY - 140 && frame.minY > window.minY + 64 && frame.height > 20
-            if row.isHittable && clearOfDock { break }
-            app.swipeUp()
-        }
+        XCTAssertTrue(scrollUntilTapClear({ matching(app, "mail.row.thr_uitest_nextdoor_html_verified") }, in: app), "Nextdoor fixture left the inbox")
+        row = matching(app, "mail.row.thr_uitest_nextdoor_html_verified")
+        XCTAssertTrue(row.waitForExistence(timeout: 4), "Nextdoor fixture left the inbox")
         row.tap()
         let body = app.descendants(matching: .any)["mail.message.body.msg_uitest_nextdoor_html_verified"]
         if !body.waitForExistence(timeout: 4) {
@@ -906,11 +917,13 @@ final class MailUITests: XCTestCase {
         return row.waitForExistence(timeout: 2)
     }
 
-    private func launch(extra: [String] = [], appearance: String? = nil) -> XCUIApplication {
+    private func launch(extra: [String] = [], appearance: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         var args = ["-LojoMailUITest"] + extra
         if let appearance { args += ["-lojoAppearance", appearance] }
         app.launchArguments = args
+        // A previous test's LOJO_THREAD or LOJO_DRAFT must not leak into this launch.
+        app.launchEnvironment = environment
         app.launch()
         return app
     }
@@ -945,6 +958,32 @@ final class MailUITests: XCTestCase {
     @discardableResult
     private func revealUp(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 6) -> Bool {
         scroll(element, in: app, swipes: swipes, down: true)
+    }
+
+    /// Moves a row until its center is hittable, below the navigation bar, and above the dock.
+    /// A swipe that overshoots is reversed so the row is not scrolled off the list.
+    private func scrollUntilTapClear(_ element: () -> XCUIElement, in app: XCUIApplication, swipes: Int = 10) -> Bool {
+        let window = app.windows.firstMatch.frame
+        let topSafe = window.minY + 120
+        let dockTop = window.maxY - 100
+        for _ in 0..<swipes {
+            let row = element()
+            if row.exists {
+                let centerY = row.frame.midY
+                if centerY > topSafe && centerY < dockTop && row.isHittable { return true }
+                if centerY <= topSafe {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
+            } else {
+                app.swipeDown()
+            }
+        }
+        let row = element()
+        guard row.exists else { return false }
+        let centerY = row.frame.midY
+        return centerY > topSafe && centerY < dockTop && row.isHittable
     }
 
     private func hasLabel(_ app: XCUIApplication, _ label: String) -> Bool {

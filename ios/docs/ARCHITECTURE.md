@@ -31,8 +31,10 @@ opener is checked against the real TypeScript sealer, not against itself.
    Keychain. With "Keep me signed in", the passphrase is stored too and the app renews the session silently on 401.
 2. **List**: `GET /v1/folders/:folder/messages` gives metadata (from, subject, snippet, flags, AI labels). A copy of
    that metadata, never bodies, is cached per folder so the app opens instantly and works offline.
-3. **Read**: `GET /v1/threads/:id` (marks read), then `GET /v1/messages/:id/body` per message. The sealed envelope is
-   opened with the key and AAD `lojo-mail:message:<id>:body`. Plaintext stays in memory only.
+3. **Read**: `GET /v1/threads/:id` (marks read), then `GET /v1/messages/:id/body` per message. Small bodies come back as
+   the sealed envelope. Bodies over 4 MiB come back as `{url, size}`: a 5-minute presigned S3 GET of the same sealed
+   object. The app fetches that URL with no bearer token, then opens the envelope with the key and AAD
+   `lojo-mail:message:<id>:body`. Plaintext stays in memory only.
 4. **Attachments**: `GET /v1/messages/:id/attachments/:attId` returns an envelope, a presigned S3 URL to one, or plain
    bytes. The app opens it with AAD `lojo-mail:message:<id>:attachment:<attId>`, writes a temp file, shows Quick Look,
    and deletes it on close.

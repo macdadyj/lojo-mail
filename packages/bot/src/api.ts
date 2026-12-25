@@ -41,6 +41,20 @@ export class BotApi {
     return this.request<T>("GET", path);
   }
 
+  /**
+   * GET a sealed envelope. Small replies include `envelope`. Large ones are a
+   * short-lived S3 URL; that GET must not carry the bot bearer.
+   */
+  async getEnvelope<T extends { envelope?: unknown; url?: unknown }>(path: string): Promise<T & { envelope: NonNullable<T["envelope"]> }> {
+    const payload = await this.get<T>(path);
+    if (payload.envelope) return payload as T & { envelope: NonNullable<T["envelope"]> };
+    if (typeof payload.url !== "string") throw new ApiError(`GET ${path.split("?")[0]}: missing envelope`, 502);
+    const response = await this.fetchImpl(payload.url, { method: "GET" });
+    if (!response.ok) throw new ApiError(`GET sealed object: ${response.status} error`, response.status);
+    const envelope = JSON.parse(await response.text()) as NonNullable<T["envelope"]>;
+    return { ...payload, envelope };
+  }
+
   post<T = Record<string, unknown>>(path: string, body: unknown = {}): Promise<T> {
     return this.request<T>("POST", path, body);
   }

@@ -139,7 +139,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
+        if context.coordinator.uiTest, (host.metrics.accessibilityLabel ?? "").isEmpty {
+            host.metrics.accessibilityLabel = "ready=0 loading=1"
+        }
         view.overrideUserInterfaceStyle = interfaceStyle
+        view.scrollView.pinchGestureRecognizer?.isEnabled = true
         view.accessibilityIdentifier = identifier
         let spoken = MessageLinks.spokenText(plainText)
         if view.accessibilityLabel == "Loading message", !spoken.isEmpty {
@@ -200,6 +204,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private var observing = false
         private var measureTask: Task<Void, Never>?
         private var lastJSON: [String: Any]?
+        private var pinchWaitStarted: Date?
+        private var lastFitAt: TimeInterval = 0
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -235,7 +241,72 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else { return }
+                // Fitting or resizing while the reader is pinching cancels the zoom.
+                // Wait until the touch ends, then measure. The wait is capped so a
+                // stuck flag cannot leave the metrics label empty.
+                if Self.readerInteracting(webView) {
+                    let started = pinchWaitStarted ?? Date()
+                    pinchWaitStarted = started
+                    if Date().timeIntervalSince(started) < 4 {
+                        scheduleMeasure(webView)
+                        return
+                    }
+                }
+                pinchWaitStarted = nil
                 await measure(webView)
+            }
+        }
+
+        private static func pinchActive(_ webView: WKWebView) -> Bool {
+            guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return false }
+            switch state {
+            case .began, .changed:
+                return true
+            case .possible, .ended, .cancelled, .failed:
+                return false
+            @unknown default:
+                return false
+            }
+        }
+
+        /// A pinch can be in flight before zoomScale moves. Fitting then rewrites the page and drops the zoom.
+        private static func readerInteracting(_ webView: WKWebView) -> Bool {
+            let scroll = webView.scrollView
+            if scroll.isTracking || scroll.isDragging || scroll.isZooming { return true }
+            return pinchActive(webView)
+        }
+
+        private static func evaluate(_ script: String, in webView: WKWebView) async -> String? {
+            // Stay on the main actor. A task-group child marked @MainActor fails the
+            // Swift 6 region isolation checker, and evaluateJavaScript must run here.
+            await withCheckedContinuation { continuation in
+                let once = ScriptOnce(continuation)
+                webView.evaluateJavaScript(script) { value, _ in
+                    once.finish(Self.text(from: value))
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    once.finish(nil)
+                }
+            }
+        }
+
+        private static func text(from value: Any?) -> String? {
+            if let text = value as? String { return text }
+            if let text = value as? NSString { return text as String }
+            return nil
+        }
+
+        private static func pinchName(_ webView: WKWebView) -> String {
+            guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return "none" }
+            switch state {
+            case .possible: return "possible"
+            case .began: return "began"
+            case .changed: return "changed"
+            case .ended: return "ended"
+            case .cancelled: return "cancelled"
+            case .failed: return "failed"
+            @unknown default: return "unknown"
             }
         }
 
@@ -273,20 +344,46 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
-            if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
-                let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
-                publish(Self.object(zoomed) ?? lastJSON, webView: webView, keepImages: true)
+            let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
+            // The first fit has to run even if the scroll view still looks busy.
+            // After that, stay read-only while the finger is down so fitScript cannot drop the pinch.
+            if lastFitAt > 0, zoomed || Self.readerInteracting(webView) {
+                let sample = await Self.evaluate(HTMLDocument.metricsScript, in: webView)
+                let json = Self.object(sample) ?? lastJSON
+                // A wide message can zoom before the first height lands. Keep the pinch, but
+                // do not leave the web view at the 44pt placeholder once the document has a height.
+                if height.wrappedValue <= 44, let measured = Self.points(json?["height"]), measured > 44 {
+                    height.wrappedValue = measured
+                }
+                publish(json, webView: webView, keepImages: true)
                 return
             }
-            let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
+            let value = await Self.evaluate(HTMLDocument.fitScript, in: webView)
+            guard value != nil else {
+                scheduleMeasure(webView)
+                return
+            }
+            lastFitAt = Date().timeIntervalSince1970
             let json = Self.object(value)
-            let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
+            if Self.readerInteracting(webView) {
+                lastJSON = json ?? lastJSON
+                publish(lastJSON, webView: webView, keepImages: false)
+                scheduleMeasure(webView)
+                return
+            }
+            let textValue = await Self.evaluate("document.body ? document.body.innerText : ''", in: webView)
+            if Self.readerInteracting(webView) {
+                lastJSON = json ?? lastJSON
+                publish(lastJSON, webView: webView, keepImages: false)
+                scheduleMeasure(webView)
+                return
+            }
             if let measured = Self.points(json?["height"]), measured > 1 {
                 applyHeight(measured, webView: webView)
             } else if webView.scrollView.contentSize.height > 1 {
                 applyHeight(webView.scrollView.contentSize.height, webView: webView)
             }
-            let rendered = (textValue as? String)?
+            let rendered = textValue?
                 .replacingOccurrences(of: "\u{00AD}", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let label = (rendered?.isEmpty == false ? rendered : nil) ?? MessageLinks.spokenText(plainText)
@@ -305,7 +402,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         private func applyHeight(_ measured: CGFloat, webView: WKWebView) {
-            guard abs(webView.scrollView.zoomScale - 1) < 0.05 else { return }
+            let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
+            // Pinching should not resize an already measured message. The placeholder height still has to grow.
+            if zoomed && height.wrappedValue > 44 { return }
             guard abs(measured - height.wrappedValue) > 1 else { return }
             height.wrappedValue = measured
         }
@@ -324,8 +423,21 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             let images = Self.imageSummary(keepImages ? lastJSON?["images"] : json?["images"])
             let viewWidth = Self.points(json?["viewWidth"]) ?? boundsW
             let line = String(
-                format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f images=%@",
-                horizontal, zoom, offsetX, contrast, edges, viewWidth, images
+                format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f min=%.3f max=%.3f loading=%d tracking=%d zooming=%d pinch=%@ fitAt=%.3f images=%@",
+                horizontal,
+                zoom,
+                offsetX,
+                contrast,
+                edges,
+                viewWidth,
+                webView.scrollView.minimumZoomScale,
+                webView.scrollView.maximumZoomScale,
+                webView.isLoading ? 1 : 0,
+                webView.scrollView.isTracking ? 1 : 0,
+                webView.scrollView.isZooming ? 1 : 0,
+                Self.pinchName(webView),
+                lastFitAt,
+                images
             )
             metricsLabel.accessibilityLabel = line
         }
@@ -400,5 +512,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if let int = value as? Int { return CGFloat(int) }
             return nil
         }
+    }
+}
+
+/// Completes a JavaScript evaluation once, whether the script returns or the timeout wins.
+private final class ScriptOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String?, Never>?
+
+    init(_ continuation: CheckedContinuation<String?, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ value: String?) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }

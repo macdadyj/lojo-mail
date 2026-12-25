@@ -98,6 +98,7 @@ test("with a bot key registered, new mail gets a copy only the bot key opens; th
   assert.equal(message.botBodyKey, botCopyKey(message.id, key.keyId));
 
   const copy = await readBotCopy(w.store, w.blobs, message.id);
+  assert.ok("envelope" in copy);
   const opened = await openJson<BotBody>(copy.envelope, bot.privateJwk, botBodyContext(message.id, key.keyId));
   assert.ok(opened.text.length > 0);
   assert.deepEqual(Object.keys(opened).sort(), ["html", "text"]);
@@ -140,6 +141,7 @@ test("backfill: Jon re-seals older mail for the current key", async () => {
   await assert.rejects(storeBotCopy(w.store, w.blobs, old.message.id, key.keyId, { v: 1 }), /lojo envelope/);
   await storeBotCopy(w.store, w.blobs, old.message.id, key.keyId, sealed);
   const copy = await readBotCopy(w.store, w.blobs, old.message.id);
+  assert.ok("envelope" in copy);
   assert.equal((await openJson<BotBody>(copy.envelope, bot.privateJwk, botBodyContext(old.message.id, key.keyId))).text, body.text);
   assert.deepEqual((await botBackfillCandidates(w.store, 10)).messageIds, []);
 });
