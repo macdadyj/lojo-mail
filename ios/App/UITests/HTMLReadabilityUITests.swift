@@ -81,7 +81,12 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
         pinch(web)
-        let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        var after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        // A synthesized pinch sometimes never reaches the web view. Try the same gesture once more.
+        if after <= before + 0.05 {
+            pinch(web)
+            after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        }
         XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) \(metricsLine(app, bodyId))")
     }
 
@@ -95,11 +100,11 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func pinch(_ web: XCUIElement) {
         if web.isHittable {
-            web.pinch(withScale: 1.8, velocity: 1)
+            web.tap()
         } else {
             web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            web.pinch(withScale: 1.8, velocity: 1)
         }
+        web.pinch(withScale: 1.8, velocity: 1)
     }
 
     private func open(_ app: XCUIApplication, thread: String) {
