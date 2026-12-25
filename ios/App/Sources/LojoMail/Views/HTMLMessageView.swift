@@ -200,6 +200,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private var observing = false
         private var measureTask: Task<Void, Never>?
         private var lastJSON: [String: Any]?
+        private var pinchWaitStarted: Date?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -237,16 +238,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 guard !Task.isCancelled else { return }
                 // Fitting or resizing while a pinch is still moving cancels the zoom.
                 // Wait until the gesture ends, then measure the settled scale.
+                // isZooming can stay true after the page fits, which would leave the
+                // metrics label empty. Only the pinch gesture itself delays measurement,
+                // and only for a few seconds so a stuck recognizer cannot block the reader.
                 if Self.pinchActive(webView) {
-                    scheduleMeasure(webView)
-                    return
+                    let started = pinchWaitStarted ?? Date()
+                    pinchWaitStarted = started
+                    if Date().timeIntervalSince(started) < 4 {
+                        scheduleMeasure(webView)
+                        return
+                    }
                 }
+                pinchWaitStarted = nil
                 await measure(webView)
             }
         }
 
         private static func pinchActive(_ webView: WKWebView) -> Bool {
-            if webView.scrollView.isZooming { return true }
             guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return false }
             switch state {
             case .began, .changed:
@@ -292,10 +300,6 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
-            if Self.pinchActive(webView) {
-                scheduleMeasure(webView)
-                return
-            }
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
                 let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
                 let json = Self.object(zoomed) ?? lastJSON
