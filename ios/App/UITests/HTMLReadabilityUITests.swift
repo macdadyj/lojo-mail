@@ -80,14 +80,10 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
+        let pinchAt = Date().timeIntervalSince1970
         pinch(web)
-        var after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
-        // A synthesized pinch sometimes never reaches the web view. Try the same gesture once more.
-        if after <= before + 0.05 {
-            pinch(web)
-            after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
-        }
-        XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) \(metricsLine(app, bodyId))")
+        let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) pinchAt=\(String(format: "%.3f", pinchAt)) \(metricsLine(app, bodyId))")
     }
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
@@ -100,11 +96,11 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func pinch(_ web: XCUIElement) {
         if web.isHittable {
-            web.tap()
+            web.pinch(withScale: 1.8, velocity: 1)
         } else {
             web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            web.pinch(withScale: 1.8, velocity: 1)
         }
-        web.pinch(withScale: 1.8, velocity: 1)
     }
 
     private func open(_ app: XCUIApplication, thread: String) {

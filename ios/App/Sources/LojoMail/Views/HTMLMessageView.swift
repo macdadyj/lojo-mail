@@ -140,6 +140,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
         view.overrideUserInterfaceStyle = interfaceStyle
+        view.scrollView.pinchGestureRecognizer?.isEnabled = true
         view.accessibilityIdentifier = identifier
         let spoken = MessageLinks.spokenText(plainText)
         if view.accessibilityLabel == "Loading message", !spoken.isEmpty {
@@ -201,6 +202,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private var measureTask: Task<Void, Never>?
         private var lastJSON: [String: Any]?
         private var pinchWaitStarted: Date?
+        private var lastFitAt: TimeInterval = 0
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -236,12 +238,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else { return }
-                // Fitting or resizing while a pinch is still moving cancels the zoom.
-                // Wait until the gesture ends, then measure the settled scale.
-                // isZooming can stay true after the page fits, which would leave the
-                // metrics label empty. Only the pinch gesture itself delays measurement,
-                // and only for a few seconds so a stuck recognizer cannot block the reader.
-                if Self.pinchActive(webView) {
+                // Fitting or resizing while the reader is pinching cancels the zoom.
+                // Wait until the touch ends, then measure. The wait is capped so a
+                // stuck flag cannot leave the metrics label empty.
+                if Self.readerInteracting(webView) {
                     let started = pinchWaitStarted ?? Date()
                     pinchWaitStarted = started
                     if Date().timeIntervalSince(started) < 4 {
@@ -263,6 +263,26 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 return false
             @unknown default:
                 return false
+            }
+        }
+
+        /// A pinch can be in flight before zoomScale moves. Fitting then rewrites the page and drops the zoom.
+        private static func readerInteracting(_ webView: WKWebView) -> Bool {
+            let scroll = webView.scrollView
+            if scroll.isTracking || scroll.isDragging || scroll.isZooming { return true }
+            return pinchActive(webView)
+        }
+
+        private static func pinchName(_ webView: WKWebView) -> String {
+            guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return "none" }
+            switch state {
+            case .possible: return "possible"
+            case .began: return "began"
+            case .changed: return "changed"
+            case .ended: return "ended"
+            case .cancelled: return "cancelled"
+            case .failed: return "failed"
+            @unknown default: return "unknown"
             }
         }
 
@@ -300,9 +320,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
-            if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
-                let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
-                let json = Self.object(zoomed) ?? lastJSON
+            let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
+            // Read-only while the finger is down. fitScript during that window drops the pinch.
+            if zoomed || Self.readerInteracting(webView) {
+                let sample = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
+                let json = Self.object(sample) ?? lastJSON
                 // A wide message can zoom before the first height lands. Keep the pinch, but
                 // do not leave the web view at the 44pt placeholder once the document has a height.
                 if height.wrappedValue <= 44, let measured = Self.points(json?["height"]), measured > 44 {
@@ -312,13 +334,14 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 return
             }
             let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
-            if Self.pinchActive(webView) {
+            lastFitAt = Date().timeIntervalSince1970
+            if Self.readerInteracting(webView) {
                 scheduleMeasure(webView)
                 return
             }
             let json = Self.object(value)
             let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
-            if Self.pinchActive(webView) {
+            if Self.readerInteracting(webView) {
                 scheduleMeasure(webView)
                 return
             }
@@ -367,8 +390,21 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             let images = Self.imageSummary(keepImages ? lastJSON?["images"] : json?["images"])
             let viewWidth = Self.points(json?["viewWidth"]) ?? boundsW
             let line = String(
-                format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f images=%@",
-                horizontal, zoom, offsetX, contrast, edges, viewWidth, images
+                format: "ready=1 horizontal=%@ zoom=%.3f offsetX=%.1f contrast=%@ edges=%@ view=%.0f min=%.3f max=%.3f loading=%d tracking=%d zooming=%d pinch=%@ fitAt=%.3f images=%@",
+                horizontal,
+                zoom,
+                offsetX,
+                contrast,
+                edges,
+                viewWidth,
+                webView.scrollView.minimumZoomScale,
+                webView.scrollView.maximumZoomScale,
+                webView.isLoading ? 1 : 0,
+                webView.scrollView.isTracking ? 1 : 0,
+                webView.scrollView.isZooming ? 1 : 0,
+                Self.pinchName(webView),
+                lastFitAt,
+                images
             )
             metricsLabel.accessibilityLabel = line
         }
