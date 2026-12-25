@@ -235,7 +235,26 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else { return }
+                // Fitting or resizing while a pinch is still moving cancels the zoom.
+                // Wait until the gesture ends, then measure the settled scale.
+                if Self.pinchActive(webView) {
+                    scheduleMeasure(webView)
+                    return
+                }
                 await measure(webView)
+            }
+        }
+
+        private static func pinchActive(_ webView: WKWebView) -> Bool {
+            if webView.scrollView.isZooming { return true }
+            guard let state = webView.scrollView.pinchGestureRecognizer?.state else { return false }
+            switch state {
+            case .began, .changed:
+                return true
+            case .possible, .ended, .cancelled, .failed:
+                return false
+            @unknown default:
+                return false
             }
         }
 
@@ -273,6 +292,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
+            if Self.pinchActive(webView) {
+                scheduleMeasure(webView)
+                return
+            }
             if abs(webView.scrollView.zoomScale - 1) >= 0.05 {
                 let zoomed = try? await webView.evaluateJavaScript(HTMLDocument.metricsScript)
                 let json = Self.object(zoomed) ?? lastJSON
@@ -285,8 +308,16 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 return
             }
             let value = try? await webView.evaluateJavaScript(HTMLDocument.fitScript)
+            if Self.pinchActive(webView) {
+                scheduleMeasure(webView)
+                return
+            }
             let json = Self.object(value)
             let textValue = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''")
+            if Self.pinchActive(webView) {
+                scheduleMeasure(webView)
+                return
+            }
             if let measured = Self.points(json?["height"]), measured > 1 {
                 applyHeight(measured, webView: webView)
             } else if webView.scrollView.contentSize.height > 1 {
