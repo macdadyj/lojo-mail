@@ -135,10 +135,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.onLink = onLink
         context.coordinator.onFailure = onFailure
         context.coordinator.plainText = plainText
-        context.coordinator.metricsLabel = host.metrics
         context.coordinator.uiTest = ProcessInfo.processInfo.arguments.contains("-LojoMailUITest")
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
+        context.coordinator.attachMetrics(host.metrics)
         if context.coordinator.uiTest, (host.metrics.accessibilityLabel ?? "").isEmpty {
             host.metrics.accessibilityLabel = "ready=0 loading=1"
         }
@@ -152,14 +152,30 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
         let imageKey = inlineImages.map { "\($0.contentId):\($0.base64.count)" }.joined(separator: "|")
         let key = "\(scheme.rawValue)\n\(imageKey)\n\(html)"
+        if context.coordinator.webView !== view {
+            context.coordinator.stopObserving()
+            context.coordinator.startObserving(view)
+            context.coordinator.loadedKey = nil
+            context.coordinator.publishedLine = nil
+            context.coordinator.lastFitAt = 0
+        }
         if view.bounds.width > 1,
            context.coordinator.loadedKey == key,
            abs(view.bounds.width - context.coordinator.measuredWidth) > 1 {
             context.coordinator.measuredWidth = view.bounds.width
             context.coordinator.scheduleMeasure(view)
         }
-        guard context.coordinator.loadedKey != key else { return }
+        guard context.coordinator.loadedKey != key else {
+            // SwiftUI can recreate the host after the first fit. The new metrics
+            // label starts empty, and returning here used to leave it at ready=0.
+            if context.coordinator.publishedLine == nil, !view.isLoading {
+                context.coordinator.scheduleMeasure(view)
+            }
+            return
+        }
         context.coordinator.loadedKey = key
+        context.coordinator.publishedLine = nil
+        context.coordinator.lastFitAt = 0
         context.coordinator.refits = 0
         context.coordinator.allowedDocumentLoad = false
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
@@ -200,14 +216,15 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var refits = 0
         var uiTest = false
         weak var metricsLabel: UILabel?
-        private weak var webView: WKWebView?
+        weak var webView: WKWebView?
         private var observing = false
         private var measureTask: Task<Void, Never>?
         private var measuring = false
         private var measureQueued = false
         private var lastJSON: [String: Any]?
         private var pinchWaitStarted: Date?
-        private var lastFitAt: TimeInterval = 0
+        var lastFitAt: TimeInterval = 0
+        var publishedLine: String?
 
         init(height: Binding<CGFloat>, onLink: @escaping (URL, Bool) -> Void, onFailure: @escaping () -> Void) {
             self.height = height
@@ -216,11 +233,19 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func startObserving(_ webView: WKWebView) {
-            guard !observing else { return }
+            if observing, self.webView === webView { return }
+            if observing { stopObserving() }
             self.webView = webView
             webView.scrollView.addObserver(self, forKeyPath: "contentSize", options: .new, context: nil)
             webView.scrollView.addObserver(self, forKeyPath: "contentOffset", options: .new, context: nil)
             observing = true
+        }
+
+        func attachMetrics(_ label: UILabel) {
+            metricsLabel = label
+            if let publishedLine {
+                label.accessibilityLabel = publishedLine
+            }
         }
 
         func stopObserving() {
@@ -454,7 +479,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 lastFitAt,
                 images
             )
-            metricsLabel.accessibilityLabel = line
+            publishedLine = line
+            metricsLabel?.accessibilityLabel = line
         }
 
         private static func imageSummary(_ value: Any?) -> String {
