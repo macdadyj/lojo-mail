@@ -203,6 +203,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private weak var webView: WKWebView?
         private var observing = false
         private var measureTask: Task<Void, Never>?
+        private var measuring = false
+        private var measureQueued = false
         private var lastJSON: [String: Any]?
         private var pinchWaitStarted: Date?
         private var lastFitAt: TimeInterval = 0
@@ -222,6 +224,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func stopObserving() {
+            measureTask?.cancel()
+            measuring = false
+            measureQueued = false
             guard observing, let webView else { return }
             webView.scrollView.removeObserver(self, forKeyPath: "contentSize")
             webView.scrollView.removeObserver(self, forKeyPath: "contentOffset")
@@ -237,6 +242,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func scheduleMeasure(_ webView: WKWebView) {
+            measureQueued = true
+            // A fit changes content size, and that KVO used to cancel the measure
+            // before it published. The metrics label then stayed at ready=0.
+            guard !measuring else { return }
             measureTask?.cancel()
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
@@ -253,7 +262,13 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                     }
                 }
                 pinchWaitStarted = nil
+                measuring = true
+                measureQueued = false
+                defer { measuring = false }
                 await measure(webView)
+                if measureQueued {
+                    scheduleMeasure(webView)
+                }
             }
         }
 
