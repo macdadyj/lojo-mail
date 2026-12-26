@@ -1175,22 +1175,35 @@ final class MailUITests: XCTestCase {
     }
 
     private func dismissShareSheet(_ app: XCUIApplication) {
-        let sheet = app.descendants(matching: .any)["mail.share.sheet"]
         for _ in 0..<6 {
             if !shareSheetIsUp(app) { return }
             let close = app.buttons["Close"].firstMatch
-            if close.exists, close.isHittable {
-                close.tap()
+            let sheet = app.descendants(matching: .any)["mail.share.sheet"]
+            // A short swipeDown on the share sheet can scroll the activity list and leave the sheet up.
+            if close.waitForExistence(timeout: 1) {
+                if close.isHittable {
+                    close.tap()
+                } else {
+                    close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                }
             } else if sheet.exists {
-                sheet.swipeDown()
+                let start = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+                let end = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+                start.press(forDuration: 0.05, thenDragTo: end)
             } else {
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
             }
-            if sheet.waitForNonExistence(timeout: 2), !shareSheetIsUp(app) { return }
+            if !shareSheetIsUp(app) { return }
+            _ = sheet.waitForNonExistence(timeout: 2)
         }
         if shareSheetIsUp(app) {
-            app.swipeDown()
-            _ = sheet.waitForNonExistence(timeout: 3)
+            let close = app.buttons["Close"].firstMatch
+            if close.exists {
+                close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                app.swipeDown()
+            }
+            _ = app.descendants(matching: .any)["mail.share.sheet"].waitForNonExistence(timeout: 3)
         }
     }
 
