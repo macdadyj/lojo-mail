@@ -480,7 +480,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 images
             )
             publishedLine = line
-            metricsLabel?.accessibilityLabel = line
+            metricsLabel.accessibilityLabel = line
         }
 
         private static func imageSummary(_ value: Any?) -> String {
