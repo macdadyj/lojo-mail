@@ -191,6 +191,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                     view.configuration.userContentController.add(list)
                 }
                 view.loadHTMLString(document, baseURL: nil)
+                coordinator.scheduleMeasure(view)
             }
         }
     }
@@ -221,6 +222,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         private var measureTask: Task<Void, Never>?
         private var measuring = false
         private var measureQueued = false
+        private var measureLoopRunning = false
+        private var measureGeneration = 0
         private var lastJSON: [String: Any]?
         private var pinchWaitStarted: Date?
         var lastFitAt: TimeInterval = 0
@@ -249,9 +252,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func stopObserving() {
+            measureGeneration += 1
             measureTask?.cancel()
+            measureTask = nil
             measuring = false
             measureQueued = false
+            measureLoopRunning = false
             guard observing, let webView else { return }
             webView.scrollView.removeObserver(self, forKeyPath: "contentSize")
             webView.scrollView.removeObserver(self, forKeyPath: "contentOffset")
@@ -268,31 +274,36 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func scheduleMeasure(_ webView: WKWebView) {
             measureQueued = true
-            // A fit changes content size, and that KVO used to cancel the measure
-            // before it published. The metrics label then stayed at ready=0.
-            guard !measuring else { return }
-            measureTask?.cancel()
+            // Content-size and SwiftUI updates arrive faster than the 80ms debounce.
+            // Cancelling that wait on every update left the metrics label at ready=0.
+            guard !measureLoopRunning else { return }
+            measureLoopRunning = true
+            let generation = measureGeneration
             measureTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled else { return }
-                // Fitting or resizing while the reader is pinching cancels the zoom.
-                // Wait until the touch ends, then measure. The wait is capped so a
-                // stuck flag cannot leave the metrics label empty.
-                if Self.readerInteracting(webView) {
-                    let started = pinchWaitStarted ?? Date()
-                    pinchWaitStarted = started
-                    if Date().timeIntervalSince(started) < 4 {
-                        scheduleMeasure(webView)
-                        return
+                defer {
+                    if generation == self.measureGeneration {
+                        self.measureLoopRunning = false
+                        self.measureTask = nil
                     }
                 }
-                pinchWaitStarted = nil
-                measuring = true
-                measureQueued = false
-                defer { measuring = false }
-                await measure(webView)
-                if measureQueued {
-                    scheduleMeasure(webView)
+                while self.measureQueued && !Task.isCancelled && generation == self.measureGeneration {
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    guard !Task.isCancelled, generation == self.measureGeneration else { return }
+                    // Fitting or resizing while the reader is pinching cancels the zoom.
+                    // Wait until the touch ends, then measure. The wait is capped so a
+                    // stuck flag cannot leave the metrics label empty.
+                    if Self.readerInteracting(webView) {
+                        let started = self.pinchWaitStarted ?? Date()
+                        self.pinchWaitStarted = started
+                        if Date().timeIntervalSince(started) < 4 {
+                            continue
+                        }
+                    }
+                    self.pinchWaitStarted = nil
+                    self.measuring = true
+                    self.measureQueued = false
+                    await self.measure(webView)
+                    self.measuring = false
                 }
             }
         }
