@@ -20,7 +20,7 @@ export async function bodyOf(ctx: OpContext, view: MessageView, html = false): P
   if (!ctx.scopes.includes("body")) return { source: "none", note: "This credential has no body scope" };
   if (ctx.key) {
     try {
-      const copy = await ctx.api.get<{ keyId: string; envelope: EnvelopeBlob }>(`/v1/messages/${id(view.id)}/bot-copy`);
+      const copy = await ctx.api.getEnvelope<{ keyId: string; envelope?: EnvelopeBlob; url?: string }>(`/v1/messages/${id(view.id)}/bot-copy`);
       const opened = await openBotCopy(ctx.key, view.id, copy.keyId, copy.envelope);
       return { source: "bot-key", text: opened.text, ...(html ? { html: opened.html } : {}) };
     } catch (error) {

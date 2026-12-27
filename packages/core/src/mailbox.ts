@@ -9,7 +9,7 @@ import {
   newApprovalToken,
   sameHash,
 } from "./approval.ts";
-import type { BlobStore } from "./blob/store.ts";
+import { PRESIGN_ABOVE_BYTES, PRESIGN_EXPIRES_SECONDS, presignedIfLarge, type BlobStore } from "./blob/store.ts";
 import {
   approvalNoteRefusals,
   CHAT_APPROVAL_SOURCE,
@@ -189,8 +189,10 @@ export interface AttachmentPayload {
 }
 
 const MAX_DRAFT_CHARS = 200_000;
-const PRESIGN_ABOVE_BYTES = 4 * 1024 * 1024;
 const EDITABLE = new Set(["suggested", "edited", "pending_approval"]);
+
+/** Inline envelope, or a short-lived S3 GET when the sealed body is over the Lambda response limit. */
+export type BodyEnvelopePayload = EnvelopeBlob | { url: string; size: number };
 
 function viewOf(message: StoredMessage, opened: SealedBody | null, contextText: string | null): MessageView {
   const view: MessageView = {
@@ -475,15 +477,27 @@ export class Mailbox {
     if (used >= this.deps.config.dailyTokenBudget) throw new MailError("Daily token budget is spent", "budget");
   }
 
-  async bodyEnvelope(message: StoredMessage): Promise<EnvelopeBlob> {
+  async bodyBytes(message: StoredMessage): Promise<Uint8Array> {
     const bytes = await this.deps.blobs.get(message.bodyKey);
     if (!bytes) throw new MailError(`Body for ${message.id} is missing`, "not_found");
+    return bytes;
+  }
+
+  /** Sealed envelope bytes, always. Used when the server itself opens or exports the body. */
+  async sealedBodyEnvelope(message: StoredMessage): Promise<EnvelopeBlob> {
+    return decodeEnvelope(await this.bodyBytes(message));
+  }
+
+  async bodyEnvelope(message: StoredMessage): Promise<BodyEnvelopePayload> {
+    const bytes = await this.bodyBytes(message);
+    const link = await presignedIfLarge(this.deps.blobs, message.bodyKey, bytes);
+    if (link) return link;
     return decodeEnvelope(bytes);
   }
 
   async openMessage(message: StoredMessage): Promise<SealedBody | null> {
     if (!this.deps.privateJwk) return null;
-    return openJson<SealedBody>(await this.bodyEnvelope(message), this.deps.privateJwk, messageBodyContext(message.id));
+    return openJson<SealedBody>(await this.sealedBodyEnvelope(message), this.deps.privateJwk, messageBodyContext(message.id));
   }
 
   /** The KMS-sealed AI-context copy, when one exists and has not expired. */
@@ -512,7 +526,7 @@ export class Mailbox {
     if (!stored) throw new MailError(`No attachment ${attachmentId}`, "not_found");
     const meta = { id: stored.id, filename: stored.filename, contentType: stored.contentType, size: stored.size };
     if (!this.deps.privateJwk && stored.size > PRESIGN_ABOVE_BYTES && this.deps.blobs.presignGet) {
-      return { meta, url: await this.deps.blobs.presignGet(stored.blobKey, 300) };
+      return { meta, url: await this.deps.blobs.presignGet(stored.blobKey, PRESIGN_EXPIRES_SECONDS) };
     }
     const bytes = await this.deps.blobs.get(stored.blobKey);
     if (!bytes) throw new MailError(`Attachment ${attachmentId} is missing`, "not_found");
@@ -1745,7 +1759,7 @@ export class Mailbox {
     const messages = await this.deps.store.listMessages({ limit: 100_000 });
     const rows = [];
     for (const message of messages) {
-      rows.push({ ...(await this.present(message, { withBody: true })), bodyEnvelope: await this.bodyEnvelope(message) });
+      rows.push({ ...(await this.present(message, { withBody: true })), bodyEnvelope: await this.sealedBodyEnvelope(message) });
     }
     return JSON.stringify({ exportedAt: this.now().toISOString(), mailbox: this.deps.config.mailbox, messages: rows }, null, 2);
   }

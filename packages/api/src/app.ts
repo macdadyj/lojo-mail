@@ -1,4 +1,4 @@
-import { FOLDERS, isAutomationMode, keyFingerprint, MailError, ruleFingerprints, type Actor, type Folder, type Mailbox, type PgpMode, type ReviewedDraft, type TrashActor, type ViewOptions } from "@lojo/core";
+import { FOLDERS, isAutomationMode, keyFingerprint, MailError, ruleFingerprints, type Actor, type BodyEnvelopePayload, type Folder, type Mailbox, type PgpMode, type ReviewedDraft, type TrashActor, type ViewOptions } from "@lojo/core";
 import { HttpMailClient } from "@lojo/mcp/http";
 import { handleMcpPost, mcpMethodNotAllowed, type McpHttpReply } from "@lojo/mcp/remote";
 import { Hono, type Context } from "hono";
@@ -130,6 +130,19 @@ function isMcpScope(scope: Scope): scope is Exclude<Scope, BotOnlyScope> {
 const MAX_CLIENT_SEND_BASE64 = 6_000_000;
 /** One file per request, base64 in JSON, inside Lambda's 6 MB synchronous payload limit. */
 const MAX_ATTACHMENT_BASE64 = 5_600_000;
+/** Lambda synchronous response limit is 6,291,556 bytes, including the API Gateway wrapper. */
+const LAMBDA_SAFE_BODY_BYTES = 6_000_000;
+
+function isPresignedLink(value: BodyEnvelopePayload | { url?: string; envelope?: unknown }): value is { url: string; size: number } {
+  return typeof value === "object" && value !== null && "url" in value && typeof value.url === "string" && !("ct" in value);
+}
+
+async function jsonWithinLambdaLimit(c: Context<Env>, payload: unknown): Promise<Response> {
+  const text = JSON.stringify(payload);
+  if (Buffer.byteLength(text) > LAMBDA_SAFE_BODY_BYTES) return c.json({ error: "too large" }, 413);
+  return c.body(text, 200, { "content-type": "application/json" });
+}
+
 const SHA256_HEX = /^[0-9a-fA-F]{64}$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -268,6 +281,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     c.set("principal", principal);
     await requestActor.run(actorLabel(principal), next);
+    const bodyBytes = new Uint8Array(await c.res.clone().arrayBuffer());
+    if (bodyBytes.byteLength > LAMBDA_SAFE_BODY_BYTES) {
+      c.res = new Response(JSON.stringify({ error: "too large" }), { status: 413, headers: { "content-type": "application/json" } });
+    }
     deps.accessLog?.({ principal: principal.label, method: c.req.method, path: c.req.path, status: c.res.status });
     if (isBot(principal)) await auditBotRequest(mailbox, principal, c.req.method, c.req.path, c.res.status);
   });
@@ -295,7 +312,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
   );
   app.get("/v1/messages/:id/body", need("read"), async (c) => {
     const message = await mailbox.getMessage(c.req.param("id"));
-    return c.json({ id: message.id, envelope: await mailbox.bodyEnvelope(message) });
+    const payload = await mailbox.bodyEnvelope(message);
+    if (isPresignedLink(payload)) return jsonWithinLambdaLimit(c, { id: message.id, url: payload.url, size: payload.size });
+    return jsonWithinLambdaLimit(c, { id: message.id, envelope: payload });
   });
   app.get("/v1/messages/:id/attachments/:attId", need("read"), async (c) => {
     const payload = await mailbox.attachment(c.req.param("id"), c.req.param("attId"));

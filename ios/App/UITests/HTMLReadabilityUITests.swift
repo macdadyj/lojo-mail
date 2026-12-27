@@ -80,9 +80,10 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
+        let pinchAt = Date().timeIntervalSince1970
         pinch(web)
         let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
-        XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) \(metricsLine(app, bodyId))")
+        XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) pinchAt=\(String(format: "%.3f", pinchAt)) \(metricsLine(app, bodyId))")
     }
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {

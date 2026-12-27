@@ -81,10 +81,7 @@ export interface SealedBody {
   } | null;
 }
 
-export interface BodyResponse {
-  id: string;
-  envelope: EnvelopeBlob;
-}
+export type BodyResponse = { id: string; envelope: EnvelopeBlob } | { id: string; url: string; size: number };
 
 export type AttachmentResponse = { meta: AttachmentMeta; url: string } | { meta: AttachmentMeta; envelope: EnvelopeBlob };
 

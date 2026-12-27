@@ -1,6 +1,10 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, sep } from "node:path";
 
+/** Same threshold and lifetime as large attachment downloads. */
+export const PRESIGN_ABOVE_BYTES = 4 * 1024 * 1024;
+export const PRESIGN_EXPIRES_SECONDS = 300;
+
 /** Object storage for sealed bodies, attachments, and AI-context copies. S3 in AWS. */
 export interface BlobStore {
   put(key: string, bytes: Uint8Array, contentType?: string): Promise<void>;
@@ -8,6 +12,14 @@ export interface BlobStore {
   delete(key: string): Promise<void>;
   /** A short-lived URL for large downloads, when the backend supports it. */
   presignGet?(key: string, expiresSeconds: number): Promise<string>;
+}
+
+/** When the stored object is over the inline limit and the backend can sign a GET. */
+export async function presignedIfLarge(blobs: BlobStore, key: string, bytes: Uint8Array): Promise<{ url: string; size: number } | null> {
+  if (bytes.byteLength > PRESIGN_ABOVE_BYTES && blobs.presignGet) {
+    return { url: await blobs.presignGet(key, PRESIGN_EXPIRES_SECONDS), size: bytes.byteLength };
+  }
+  return null;
 }
 
 export function bodyKey(messageId: string): string {

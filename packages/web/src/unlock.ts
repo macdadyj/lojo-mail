@@ -195,7 +195,7 @@ export async function openMessage(message: Message): Promise<Message> {
   if (!message.locked) return message;
   const key = currentKey();
   if (!key) return message;
-  const { envelope } = await api<BodyResponse>(`/v1/messages/${encodeURIComponent(message.id)}/body`);
+  const envelope = await envelopeFromBodyReply(await api<BodyResponse>(`/v1/messages/${encodeURIComponent(message.id)}/body`));
   const body = await openJson<SealedBody>(envelope, key, messageBodyContext(message.id));
   return {
     ...message,
@@ -231,11 +231,17 @@ export async function downloadAttachment(messageId: string, attachment: Attachme
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Large attachments come as a short-lived presigned S3 URL to the sealed object. */
-async function fetchEnvelope(url: string): Promise<EnvelopeBlob> {
+/** Large attachments and bodies come as a short-lived presigned S3 URL to the sealed object. */
+export async function fetchEnvelope(url: string): Promise<EnvelopeBlob> {
   const response = await fetch(url, { credentials: "omit" });
-  if (!response.ok) throw new Error(`Attachment download failed (${response.status})`);
+  if (!response.ok) throw new Error(`Sealed download failed (${response.status})`);
   return decodeEnvelope(new Uint8Array(await response.arrayBuffer()));
+}
+
+/** Inline `{envelope}` replies stay as they are. A `{url}` reply is fetched without the session token. */
+export async function envelopeFromBodyReply(reply: BodyResponse): Promise<EnvelopeBlob> {
+  if ("url" in reply) return fetchEnvelope(reply.url);
+  return reply.envelope;
 }
 
 export function parsePrivateJwk(text: string): EcPrivateJwk {

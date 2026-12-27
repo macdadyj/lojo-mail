@@ -122,9 +122,17 @@ public struct APIClient: Sendable {
     }
 
     public func body(_ id: String) async throws -> Envelope.Blob {
-        struct Body: Decodable { var envelope: Envelope.Blob }
+        struct Body: Decodable {
+            var envelope: Envelope.Blob?
+            var url: String?
+            var size: Int?
+        }
         let body: Body = try await send("GET", "/v1/messages/\(escaped(id))/body")
-        return body.envelope
+        if let envelope = body.envelope { return envelope }
+        if let text = body.url, let url = URL(string: text), url.scheme == "https" {
+            return try Envelope.decodeBlob(try await download(url))
+        }
+        throw APIError.decoding("body")
     }
 
     public func attachment(messageId: String, attachmentId: String) async throws -> AttachmentPayload {
@@ -143,7 +151,7 @@ public struct APIClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         let (data, response) = try await perform(request)
-        guard (200..<300).contains(response.statusCode) else { throw APIError.server(response.statusCode, "attachment download") }
+        guard (200..<300).contains(response.statusCode) else { throw APIError.server(response.statusCode, "download") }
         return data
     }
 

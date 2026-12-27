@@ -1,4 +1,4 @@
-import { botCopyKey, type BlobStore } from "../blob/store.ts";
+import { botCopyKey, presignedIfLarge, type BlobStore } from "../blob/store.ts";
 import { decodeEnvelope, encodeEnvelope, ENVELOPE_ALG, sealJson } from "../crypto/envelope.ts";
 import { MailError } from "../errors.ts";
 import type { MailStore } from "../store/types.ts";
@@ -35,7 +35,9 @@ export async function sealBotCopy(blobs: BlobStore, messageId: string, key: BotE
  * earlier key is never served: removing or replacing the key cuts the bot off
  * from it, whether or not the old private key was destroyed.
  */
-export async function readBotCopy(store: MailStore, blobs: BlobStore, messageId: string): Promise<{ keyId: string; envelope: EnvelopeBlob }> {
+export type BotCopyPayload = { keyId: string; envelope: EnvelopeBlob } | { keyId: string; url: string; size: number };
+
+export async function readBotCopy(store: MailStore, blobs: BlobStore, messageId: string): Promise<BotCopyPayload> {
   const key = activeBotKey(await store.getBotRegistry());
   if (!key) throw new MailError("No bot envelope key is registered, so bots cannot read message bodies", "not_found");
   const message = await store.getMessage(messageId);
@@ -45,6 +47,8 @@ export async function readBotCopy(store: MailStore, blobs: BlobStore, messageId:
   }
   const bytes = await blobs.get(message.botBodyKey);
   if (!bytes) throw new MailError("The bot copy is missing", "not_found");
+  const link = await presignedIfLarge(blobs, message.botBodyKey, bytes);
+  if (link) return { keyId: key.keyId, ...link };
   return { keyId: key.keyId, envelope: decodeEnvelope(bytes) };
 }
 

@@ -42,14 +42,17 @@
   },
   "overrides": {
     "@hono/node-server": "^2.1.6",
-    "hono": "^4.13.16",
+    "hono": "^4.13.26",
+    "htmlparser2": "11.0.0",
+    "domutils": "^4.1.2",
     "body-parser": "^2.4.0",
     "cross-spawn": "7.1.2",
     "fast-uri": "3.1.9",
     "ip-address": "^10.7.5",
-    "nodemailer": "^10.3.1",
+    "nodemailer": "^10.6.3",
     "qs": "^6.17.1",
     "source-map-js": "^1.2.2",
+    "vite": "^6.4.6",
     "zod": "^4.6.7"
   }
 }

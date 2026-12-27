@@ -75,7 +75,7 @@ async function backfill(api: BotApi, args: AdminArgs, io: AdminIo): Promise<void
   let failed = 0;
   for (const messageId of messageIds) {
     try {
-      const { envelope } = await api.get<{ envelope: EnvelopeBlob }>(`/v1/messages/${id(messageId)}/body`);
+      const { envelope } = await api.getEnvelope<{ envelope?: EnvelopeBlob; url?: string }>(`/v1/messages/${id(messageId)}/body`);
       const body = await openJson<SealedBody>(envelope, jon, messageBodyContext(messageId));
       const copy = await sealJson({ text: body.text, html: body.html }, envelopeKey.publicJwk, botBodyContext(messageId, envelopeKey.keyId));
       await api.post(`/v1/bots/copies/${id(messageId)}`, { keyId: envelopeKey.keyId, envelope: copy });

@@ -246,7 +246,11 @@ export function registerBotRoutes(app: Hono<Env>, deps: BotRouteDeps): void {
   /** The bot's sealed copy of the body. Only the bot's private key, on Santa, opens it. */
   app.get("/v1/messages/:id/bot-copy", need("read"), need("body"), async (c) => {
     requireBot(c);
-    return c.json({ id: c.req.param("id"), ...(await readBotCopy(mailbox.store, mailbox.blobs, c.req.param("id"))) });
+    const copy = await readBotCopy(mailbox.store, mailbox.blobs, c.req.param("id"));
+    const payload = { id: c.req.param("id"), ...copy };
+    const text = JSON.stringify(payload);
+    if (Buffer.byteLength(text) > 6_000_000) return c.json({ error: "too large" }, 413);
+    return c.body(text, 200, { "content-type": "application/json" });
   });
   app.put("/v1/rules/bot-rules/:id", need("rules"), async (c) => {
     const input = await body<Record<string, unknown>>(c);
