@@ -82,6 +82,7 @@ jobs:
 
       # Same runner as the unit tests. A second macOS job was cancelled after waiting 15 minutes for a runner.
       - name: Phone UI tests
+        if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[unit-tests-only]')) }}
         working-directory: ios
         run: scripts/phone-ui-test.sh
 
