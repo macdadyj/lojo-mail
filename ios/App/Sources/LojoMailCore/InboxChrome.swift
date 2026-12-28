@@ -130,20 +130,25 @@ public enum InboxSections {
             buckets[start]?[who.email, default: []].append(conversation)
         }
 
+        // DateFormatter keeps the process time zone unless it is set, even after calendar is assigned.
         let weekday = DateFormatter()
         weekday.calendar = calendar
+        weekday.timeZone = calendar.timeZone
         weekday.locale = locale
         weekday.dateFormat = "EEEE"
         let stamp = DateFormatter()
         stamp.calendar = calendar
+        stamp.timeZone = calendar.timeZone
         stamp.locale = locale
         stamp.dateFormat = "MMM d"
         let stampWithYear = DateFormatter()
         stampWithYear.calendar = calendar
+        stampWithYear.timeZone = calendar.timeZone
         stampWithYear.locale = locale
         stampWithYear.dateFormat = "MMM d, yyyy"
         let dayKey = DateFormatter()
         dayKey.calendar = calendar
+        dayKey.timeZone = calendar.timeZone
         dayKey.locale = Locale(identifier: "en_US_POSIX")
         dayKey.dateFormat = "yyyy-MM-dd"
 
