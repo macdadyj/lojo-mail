@@ -105,16 +105,46 @@ final class HTMLReadabilityUITests: XCTestCase {
 
     private func open(_ app: XCUIApplication, thread: String) {
         let identifier = "mail.row.\(thread)"
+        let threadElement = app.descendants(matching: .any)["mail.thread.\(thread)"]
         for _ in 0..<16 {
-            let row = matching(app, identifier)
-            if row.exists, row.isHittable {
-                row.tap()
-                XCTAssertTrue(app.descendants(matching: .any)["mail.thread.\(thread)"].waitForExistence(timeout: 6), "\(thread) did not open")
+            if matching(app, identifier).exists {
+                // A card can report hittable while the dock covers it, so the tap never pushes the thread.
+                for _ in 0..<2 {
+                    guard scrollUntilTapClear(app, identifier: identifier) else { break }
+                    matching(app, identifier).tap()
+                    if threadElement.waitForExistence(timeout: 6) { return }
+                }
+                XCTAssertTrue(threadElement.exists, "\(thread) did not open")
                 return
             }
             app.swipeUp()
         }
         XCTFail("\(thread) is not on screen")
+    }
+
+    /// Moves a row until its center is hittable, below the navigation bar, and above the dock.
+    private func scrollUntilTapClear(_ app: XCUIApplication, identifier: String, swipes: Int = 10) -> Bool {
+        let window = app.windows.firstMatch.frame
+        let topSafe = window.minY + 120
+        let dockTop = window.maxY - 100
+        for _ in 0..<swipes {
+            let row = matching(app, identifier)
+            if row.exists {
+                let centerY = row.frame.midY
+                if centerY > topSafe && centerY < dockTop && row.isHittable { return true }
+                if centerY <= topSafe {
+                    app.swipeDown()
+                } else {
+                    app.swipeUp()
+                }
+            } else {
+                app.swipeDown()
+            }
+        }
+        let row = matching(app, identifier)
+        guard row.exists else { return false }
+        let centerY = row.frame.midY
+        return centerY > topSafe && centerY < dockTop && row.isHittable
     }
 
     private func backToInbox(_ app: XCUIApplication) {
