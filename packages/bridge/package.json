@@ -19,7 +19,7 @@
     "@lojo/api": "*",
     "@types/nodemailer": "^8.0.2",
     "@types/smtp-server": "^3.5.13",
-    "imapflow": "^2.1.2",
+    "imapflow": "^2.12.4",
     "nodemailer": "^10.6.3"
   }
 }
