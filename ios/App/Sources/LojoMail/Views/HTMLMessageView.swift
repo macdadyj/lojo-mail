@@ -139,8 +139,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
         context.coordinator.attachMetrics(host.metrics)
-        if context.coordinator.uiTest, (host.metrics.accessibilityLabel ?? "").isEmpty {
-            host.metrics.accessibilityLabel = "ready=0 loading=1"
+        if context.coordinator.uiTest, context.coordinator.publishedLine == nil {
+            host.metrics.accessibilityLabel = context.coordinator.stageLine
         }
         view.overrideUserInterfaceStyle = interfaceStyle
         view.scrollView.pinchGestureRecognizer?.isEnabled = true
@@ -171,7 +171,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if context.coordinator.publishedLine == nil, !view.isLoading {
                 if context.coordinator.allowedDocumentLoad {
                     context.coordinator.scheduleMeasure(view)
-                } else {
+                } else if context.coordinator.rulesReady {
                     context.coordinator.retryCancelledLoad(view)
                 }
             }
@@ -183,18 +183,23 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.refits = 0
         context.coordinator.allowedDocumentLoad = false
         context.coordinator.loadRetries = 0
+        context.coordinator.rulesReady = false
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         context.coordinator.pendingDocument = document
+        context.coordinator.noteStage("rules")
         let coordinator = context.coordinator
-        // loadHTMLString asks the navigation delegate more than once, including
-        // after the Web Content process is replaced. The rule list is compiled
-        // once and reused so the second message is not waiting on another compile.
+        // Load only after the blocking rules are on this web view. A lookup uses
+        // an identifier fingerprinted from the current rule JSON.
         HTMLRuleList.prepare { list in
             guard coordinator.loadedKey == key else { return }
-            if let list {
-                view.configuration.userContentController.removeAllContentRuleLists()
-                view.configuration.userContentController.add(list)
+            guard let list else {
+                coordinator.noteStage("rules-failed")
+                return
             }
+            view.configuration.userContentController.removeAllContentRuleLists()
+            view.configuration.userContentController.add(list)
+            coordinator.rulesReady = true
+            coordinator.noteStage("load")
             view.loadHTMLString(document, baseURL: nil)
         }
     }
@@ -218,6 +223,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var allowedDocumentLoad = false
         var pendingDocument: String?
         var loadRetries = 0
+        var rulesReady = false
+        var stageLine = "stage=idle"
         var measuredWidth: CGFloat = 0
         var refits = 0
         var uiTest = false
@@ -251,11 +258,20 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             metricsLabel = label
             if let publishedLine {
                 label.accessibilityLabel = publishedLine
+            } else if uiTest {
+                label.accessibilityLabel = stageLine
             }
+        }
+
+        func noteStage(_ stage: String) {
+            stageLine = "stage=\(stage)"
+            guard uiTest, publishedLine == nil, let metricsLabel else { return }
+            metricsLabel.accessibilityLabel = stageLine
         }
 
         func stopObserving() {
             measureTask?.cancel()
+            measureTask = nil
             measuring = false
             measureQueued = false
             guard observing, let webView else { return }
@@ -274,13 +290,16 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func scheduleMeasure(_ webView: WKWebView) {
             measureQueued = true
-            // A fit changes content size, and that KVO used to cancel the measure
-            // before it published. The metrics label then stayed at ready=0.
-            guard !measuring else { return }
-            measureTask?.cancel()
+            if publishedLine == nil { noteStage("measure") }
+            // Content size changes can arrive faster than the 80 ms delay.
+            // Cancelling the pending task on each change means the measure never starts.
+            guard !measuring, measureTask == nil else { return }
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    measureTask = nil
+                    return
+                }
                 // Fitting or resizing while the reader is pinching cancels the zoom.
                 // Wait until the touch ends, then measure. The wait is capped so a
                 // stuck flag cannot leave the metrics label empty.
@@ -288,6 +307,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                     let started = pinchWaitStarted ?? Date()
                     pinchWaitStarted = started
                     if Date().timeIntervalSince(started) < 4 {
+                        measureTask = nil
                         scheduleMeasure(webView)
                         return
                     }
@@ -297,6 +317,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 measureQueued = false
                 defer { measuring = false }
                 await measure(webView)
+                measureTask = nil
                 if measureQueued {
                     scheduleMeasure(webView)
                 }
@@ -380,7 +401,17 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             allowedDocumentLoad = true
+            noteStage("finished")
             scheduleMeasure(webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            allowedDocumentLoad = false
+            publishedLine = nil
+            noteStage("terminated")
+            guard rulesReady, let pendingDocument else { return }
+            noteStage("load")
+            webView.loadHTMLString(pendingDocument, baseURL: nil)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -399,10 +430,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             onFailure()
         }
 
-        /// A cancelled first load leaves the card blank and the metrics label at ready=0.
+        /// A cancelled first load leaves the card blank. Retry only after the blocking rules are installed.
         fileprivate func retryCancelledLoad(_ webView: WKWebView) {
-            guard !allowedDocumentLoad, loadRetries < 1, let pendingDocument else { return }
+            guard rulesReady, !allowedDocumentLoad, loadRetries < 1, let pendingDocument else { return }
             loadRetries += 1
+            noteStage("load")
             webView.loadHTMLString(pendingDocument, baseURL: nil)
         }
 
@@ -412,6 +444,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             // After that, stay read-only while the finger is down so fitScript cannot drop the pinch.
             if lastFitAt > 0, zoomed || Self.readerInteracting(webView) {
                 let sample = await Self.evaluate(HTMLDocument.metricsScript, in: webView)
+                if sample == nil { noteStage("evaluate") }
                 let json = Self.object(sample) ?? lastJSON
                 // A wide message can zoom before the first height lands. Keep the pinch, but
                 // do not leave the web view at the 44pt placeholder once the document has a height.
@@ -423,6 +456,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
             let value = await Self.evaluate(HTMLDocument.fitScript, in: webView)
             guard value != nil else {
+                noteStage("evaluate")
                 scheduleMeasure(webView)
                 return
             }

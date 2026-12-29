@@ -43,6 +43,31 @@ export LOJO_UI_SCREENSHOTS="${ROOT}/build/phone-ui-screenshots"
 UDID="$(pick_iphone small)"
 export LOJO_UI_DEVICE=small
 
+# A second booted simulator can stall the web view. Keep only the phone under test.
+shutdown_other_simulators() {
+  local keep="$1"
+  xcrun simctl list devices booted -j | python3 -c '
+import json, sys
+keep = sys.argv[1]
+data = json.load(sys.stdin)
+for devices in data.get("devices", {}).values():
+    for device in devices:
+        if device.get("state") == "Booted" and device.get("udid") != keep:
+            print(device["udid"])
+' "${keep}" | while read -r other; do
+    xcrun simctl shutdown "${other}" || true
+  done
+}
+
+boot_phone() {
+  local udid="$1"
+  shutdown_other_simulators "${udid}"
+  xcrun simctl boot "${udid}" || true
+  xcrun simctl bootstatus "${udid}" -b || true
+}
+
+boot_phone "${UDID}"
+
 # Prints LojoMailUITests/Class/testName for each failed XCTest case in the log.
 failed_tests() {
   python3 - "$1" <<'PY'
@@ -80,14 +105,6 @@ run_phone() {
   return "${status}"
 }
 
-reboot_phone() {
-  local udid="$1"
-  xcrun simctl shutdown "${udid}" || true
-  sleep 2
-  xcrun simctl boot "${udid}" || true
-  xcrun simctl bootstatus "${udid}" -b || true
-}
-
 # One retry, and only the tests that failed. A build failure has no test names, so it is not rerun.
 retry_failed() {
   local udid="$1"
@@ -102,7 +119,7 @@ retry_failed() {
   fi
   echo "Phone UI tests failed. Rebooting the simulator and retrying only:" >&2
   echo "${failed}" >&2
-  reboot_phone "${udid}"
+  boot_phone "${udid}"
   local only=()
   local ident
   while IFS= read -r ident; do
@@ -120,11 +137,11 @@ fi
 LARGE="$(pick_iphone large)"
 if [[ "${LARGE}" != "${UDID}" ]]; then
   echo "Reading HTML fixtures again on the large phone."
+  boot_phone "${LARGE}"
   export LOJO_UI_DEVICE=large
   if ! run_phone "${LARGE}" build/phone-ui-screenshots/LojoMailUI-large.xcresult build/phone-ui-screenshots/large.log \
     -only-testing:LojoMailUITests/HTMLReadabilityUITests; then
-    retry_failed "${LARGE}" build/phone-ui-screenshots/large.log build/phone-ui-screenshots/LojoMailUI-large-retry.xcresult \
-      -only-testing:LojoMailUITests/HTMLReadabilityUITests
+    retry_failed "${LARGE}" build/phone-ui-screenshots/large.log build/phone-ui-screenshots/LojoMailUI-large-retry.xcresult
   fi
 else
   echo "Only one iPhone simulator is available, so the HTML fixtures were checked at one size."
