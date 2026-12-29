@@ -22,8 +22,7 @@ struct ThreadView: View {
     @State private var opening: String?
     @State private var showKeySetup = false
     @State private var confirmTrash = false
-    @State private var siReplyTarget: Message?
-    @State private var siReplyAll = false
+    @State private var siReply: SiReplyRequest?
     @State private var messageFilter: SiMessageFilterRequest?
     @State private var pendingSiDraft: DraftView?
 
@@ -66,14 +65,14 @@ struct ThreadView: View {
         .sheet(item: $compose) { request in
             NavigationStack { ComposeView(request: request, presentedAsSheet: true) }
         }
-        .sheet(item: $siReplyTarget, onDismiss: {
+        .sheet(item: $siReply, onDismiss: {
             if let pendingSiDraft {
                 compose = .draft(pendingSiDraft)
                 self.pendingSiDraft = nil
             }
-        }) { target in
+        }) { request in
             NavigationStack {
-                SiReplyView(message: target, threadText: threadContext(except: target), replyAll: siReplyAll) { pendingSiDraft = $0 }
+                SiReplyView(message: request.message, threadText: threadContext(except: request.message), replyAll: request.replyAll) { pendingSiDraft = $0 }
             }
         }
         .sheet(item: $messageFilter) { request in
@@ -233,12 +232,10 @@ struct ThreadView: View {
                     Button { compose = .reply(target, all: false) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                     Button { compose = .reply(target, all: true) } label: { Label(SiEntry.replyAllTitle, systemImage: "arrowshape.turn.up.left.2") }
                     Button {
-                        siReplyAll = false
-                        siReplyTarget = target
+                        siReply = SiReplyRequest(message: target, replyAll: false)
                     } label: { Label(SiEntry.replyTitle, systemImage: SiEntry.icon) }
                     Button {
-                        siReplyAll = true
-                        siReplyTarget = target
+                        siReply = SiReplyRequest(message: target, replyAll: true)
                     } label: { Label(SiEntry.replyAllWithSiTitle, systemImage: SiEntry.icon) }
                 }
                 Menu("Move to") {
@@ -323,12 +320,10 @@ struct ThreadView: View {
     private var siActions: some View {
         if let target = replyTarget {
             barButton(SiEntry.replyTitle, SiEntry.icon, tint: Theme.si, identifier: "si.reply", prominent: true) {
-                siReplyAll = false
-                siReplyTarget = target
+                siReply = SiReplyRequest(message: target, replyAll: false)
             }
             barButton(SiEntry.replyAllWithSiTitle, SiEntry.icon, tint: Theme.si, identifier: "si.reply-all", prominent: true) {
-                siReplyAll = true
-                siReplyTarget = target
+                siReply = SiReplyRequest(message: target, replyAll: true)
             }
             barButton(SiEntry.filterTitle, SiEntry.icon, tint: Theme.si, identifier: "si.filter.message", prominent: true) { openMessageFilter() }
         }
@@ -360,12 +355,10 @@ struct ThreadView: View {
         Button { compose = .reply(message, all: false) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
         Button { compose = .reply(message, all: true) } label: { Label(SiEntry.replyAllTitle, systemImage: "arrowshape.turn.up.left.2") }
         Button {
-            siReplyAll = false
-            siReplyTarget = message
+            siReply = SiReplyRequest(message: message, replyAll: false)
         } label: { Label(SiEntry.replyTitle, systemImage: SiEntry.icon) }
         Button {
-            siReplyAll = true
-            siReplyTarget = message
+            siReply = SiReplyRequest(message: message, replyAll: true)
         } label: { Label(SiEntry.replyAllWithSiTitle, systemImage: SiEntry.icon) }
         shareButtons(for: message, verbose: true)
     }
@@ -807,4 +800,11 @@ struct MessageCard<MessageMenu: View>: View {
             .accessibilityIdentifier(MessageShare.attachmentMenuIdentifier(attachment.id))
         Button { onAttachment(attachment, .save) } label: { Label("Save to Files", systemImage: "folder") }
     }
+}
+
+/// Carries reply-all with the presented message so the SI sheet title cannot read a stale flag.
+private struct SiReplyRequest: Identifiable {
+    var message: Message
+    var replyAll: Bool
+    var id: String { "\(message.id)-\(replyAll ? "all" : "one")" }
 }
