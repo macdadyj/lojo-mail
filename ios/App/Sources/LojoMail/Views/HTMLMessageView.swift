@@ -169,7 +169,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             // SwiftUI can recreate the host after the first fit. The new metrics
             // label starts empty, and returning here used to leave it at ready=0.
             if context.coordinator.publishedLine == nil, !view.isLoading {
-                context.coordinator.scheduleMeasure(view)
+                if context.coordinator.allowedDocumentLoad {
+                    context.coordinator.scheduleMeasure(view)
+                } else {
+                    context.coordinator.retryCancelledLoad(view)
+                }
             }
             return
         }
@@ -178,20 +182,20 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.lastFitAt = 0
         context.coordinator.refits = 0
         context.coordinator.allowedDocumentLoad = false
+        context.coordinator.loadRetries = 0
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
+        context.coordinator.pendingDocument = document
         let coordinator = context.coordinator
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: HTMLDocument.ruleListIdentifier,
-            encodedContentRuleList: HTMLDocument.contentRuleList
-        ) { list, _ in
-            Task { @MainActor in
-                guard coordinator.loadedKey == key else { return }
-                if let list {
-                    view.configuration.userContentController.removeAllContentRuleLists()
-                    view.configuration.userContentController.add(list)
-                }
-                view.loadHTMLString(document, baseURL: nil)
+        // loadHTMLString asks the navigation delegate more than once, including
+        // after the Web Content process is replaced. The rule list is compiled
+        // once and reused so the second message is not waiting on another compile.
+        HTMLRuleList.prepare { list in
+            guard coordinator.loadedKey == key else { return }
+            if let list {
+                view.configuration.userContentController.removeAllContentRuleLists()
+                view.configuration.userContentController.add(list)
             }
+            view.loadHTMLString(document, baseURL: nil)
         }
     }
 
@@ -212,6 +216,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
+        var pendingDocument: String?
+        var loadRetries = 0
         var measuredWidth: CGFloat = 0
         var refits = 0
         var uiTest = false
@@ -359,7 +365,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             )
             switch decision {
             case .loadDocument:
-                allowedDocumentLoad = true
+                // loadHTMLString navigates to about:blank with the message HTML.
+                // WebKit can deliver that policy check twice. Marking the document
+                // loaded here made the second check cancel the load, and the
+                // cancelled error was ignored, so the body stayed blank.
                 decisionHandler(.allow)
             case .reader(let url, let allowDirectOpen):
                 onLink(url, allowDirectOpen)
@@ -370,17 +379,31 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            allowedDocumentLoad = true
             scheduleMeasure(webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            guard !Self.cancelled(error) else { return }
+            if Self.cancelled(error) {
+                retryCancelledLoad(webView)
+                return
+            }
             onFailure()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            guard !Self.cancelled(error) else { return }
+            if Self.cancelled(error) {
+                retryCancelledLoad(webView)
+                return
+            }
             onFailure()
+        }
+
+        /// A cancelled first load leaves the card blank and the metrics label at ready=0.
+        fileprivate func retryCancelledLoad(_ webView: WKWebView) {
+            guard !allowedDocumentLoad, loadRetries < 1, let pendingDocument else { return }
+            loadRetries += 1
+            webView.loadHTMLString(pendingDocument, baseURL: nil)
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
@@ -552,6 +575,54 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if let double = value as? Double { return CGFloat(double) }
             if let int = value as? Int { return CGFloat(int) }
             return nil
+        }
+    }
+}
+
+/// Compiles the mail content rule list once. Later messages look the compiled list up.
+@MainActor
+private enum HTMLRuleList {
+    private static var cached: WKContentRuleList?
+    private static var waiting: [(WKContentRuleList?) -> Void] = []
+    private static var loading = false
+
+    static func prepare(_ completion: @escaping (WKContentRuleList?) -> Void) {
+        if let cached {
+            completion(cached)
+            return
+        }
+        waiting.append(completion)
+        guard !loading else { return }
+        loading = true
+        guard let store = WKContentRuleListStore.default() else {
+            finish(nil)
+            return
+        }
+        store.lookUpContentRuleList(forIdentifier: HTMLDocument.ruleListIdentifier) { list, _ in
+            Task { @MainActor in
+                if let list {
+                    finish(list)
+                    return
+                }
+                store.compileContentRuleList(
+                    forIdentifier: HTMLDocument.ruleListIdentifier,
+                    encodedContentRuleList: HTMLDocument.contentRuleList
+                ) { compiled, _ in
+                    Task { @MainActor in
+                        finish(compiled)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func finish(_ list: WKContentRuleList?) {
+        cached = list
+        loading = false
+        let callbacks = waiting
+        waiting = []
+        for callback in callbacks {
+            callback(list)
         }
     }
 }
