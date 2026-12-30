@@ -30,6 +30,7 @@ final class HTMLReadabilityUITests: XCTestCase {
                 XCTAssertTrue(web.waitForExistence(timeout: 6), "\(appearance) \(thread): web view missing")
                 let window = app.windows.firstMatch.frame
                 XCTAssertLessThanOrEqual(web.frame.width, window.width + 2, "\(appearance) \(thread): web view is wider than the phone")
+                waitForDocument(app, bodyId: bodyId, thread: thread, appearance: appearance)
                 let metrics = waitForMetrics(app, bodyId: bodyId, thread: thread, appearance: appearance)
                 XCTAssertTrue(metrics.contains(sentence) || body.label.contains(sentence), "\(appearance) \(thread): \(sentence) not visible. \(body.label)")
                 let line = metricsLine(app, bodyId)
@@ -152,6 +153,32 @@ final class HTMLReadabilityUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 4))
         back.tap()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 4))
+    }
+
+    /// GitHub's simulator can take most of a minute to launch WebContent. Wait for that
+    /// separately, then keep the short metrics allowance for the fit and contrast sample.
+    private func waitForDocument(_ app: XCUIApplication, bodyId: String, thread: String, appearance: String) {
+        let deadline = Date().addingTimeInterval(90)
+        var latest = ""
+        while Date() < deadline {
+            latest = metricsLine(app, bodyId)
+            if documentHasFinishedLoading(latest) { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTFail("\(appearance) \(thread): document did not finish loading. \(latest)")
+    }
+
+    private func documentHasFinishedLoading(_ line: String) -> Bool {
+        if line.contains("ready=1") { return true }
+        guard line.hasPrefix("stage=") else { return false }
+        switch line {
+        case "stage=idle", "stage=rules", "stage=load", "stage=measure":
+            return false
+        case "stage=finished", "stage=evaluate", "stage=terminated", "stage=rules-failed":
+            return true
+        default:
+            return false
+        }
     }
 
     private func waitForMetrics(_ app: XCUIApplication, bodyId: String, thread: String, appearance: String) -> String {
