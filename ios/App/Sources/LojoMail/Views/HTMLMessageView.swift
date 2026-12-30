@@ -184,6 +184,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.allowedDocumentLoad = false
         context.coordinator.loadRetries = 0
         context.coordinator.rulesReady = false
+        context.coordinator.terminationReloads = 0
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
         context.coordinator.pendingDocument = document
         context.coordinator.noteStage("rules")
@@ -194,6 +195,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             guard coordinator.loadedKey == key else { return }
             guard let list else {
                 coordinator.noteStage("rules-failed")
+                coordinator.onFailure()
                 return
             }
             view.configuration.userContentController.removeAllContentRuleLists()
@@ -224,7 +226,9 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var pendingDocument: String?
         var loadRetries = 0
         var rulesReady = false
+        var terminationReloads = 0
         var stageLine = "stage=idle"
+        private var measureGeneration = 0
         var measuredWidth: CGFloat = 0
         var refits = 0
         var uiTest = false
@@ -270,6 +274,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func stopObserving() {
+            measureGeneration += 1
             measureTask?.cancel()
             measureTask = nil
             measuring = false
@@ -290,14 +295,18 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func scheduleMeasure(_ webView: WKWebView) {
             measureQueued = true
-            if publishedLine == nil { noteStage("measure") }
+            // Keep the earlier stage. Overwriting it with measure hides whether
+            // the load started or the script evaluation failed.
+            if publishedLine == nil, stageLine == "stage=idle" { noteStage("measure") }
             // Content size changes can arrive faster than the 80 ms delay.
             // Cancelling the pending task on each change means the measure never starts.
             guard !measuring, measureTask == nil else { return }
+            measureGeneration += 1
+            let generation = measureGeneration
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 guard !Task.isCancelled else {
-                    measureTask = nil
+                    if measureGeneration == generation { measureTask = nil }
                     return
                 }
                 // Fitting or resizing while the reader is pinching cancels the zoom.
@@ -307,7 +316,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                     let started = pinchWaitStarted ?? Date()
                     pinchWaitStarted = started
                     if Date().timeIntervalSince(started) < 4 {
-                        measureTask = nil
+                        if measureGeneration == generation { measureTask = nil }
                         scheduleMeasure(webView)
                         return
                     }
@@ -317,7 +326,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 measureQueued = false
                 defer { measuring = false }
                 await measure(webView)
-                measureTask = nil
+                if measureGeneration == generation { measureTask = nil }
                 if measureQueued {
                     scheduleMeasure(webView)
                 }
@@ -409,7 +418,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             allowedDocumentLoad = false
             publishedLine = nil
             noteStage("terminated")
-            guard rulesReady, let pendingDocument else { return }
+            guard rulesReady, terminationReloads < 1, let pendingDocument else {
+                onFailure()
+                return
+            }
+            terminationReloads += 1
             noteStage("load")
             webView.loadHTMLString(pendingDocument, baseURL: nil)
         }

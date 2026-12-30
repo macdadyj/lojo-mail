@@ -119,6 +119,8 @@ retry_failed() {
   fi
   echo "Phone UI tests failed. Rebooting the simulator and retrying only:" >&2
   echo "${failed}" >&2
+  xcrun simctl shutdown "${udid}" || true
+  sleep 2
   boot_phone "${udid}"
   local only=()
   local ident
