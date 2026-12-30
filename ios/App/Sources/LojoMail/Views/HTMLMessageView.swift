@@ -295,6 +295,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func scheduleMeasure(_ webView: WKWebView) {
             measureQueued = true
+            // Layout can change before WebKit has launched the content process.
+            // Evaluating then times out after 5 seconds and leaves stage=evaluate,
+            // even though the document has not finished loading. didFinish starts
+            // the measure once the process is ready.
+            guard allowedDocumentLoad else { return }
             // Keep the earlier stage. Overwriting it with measure hides whether
             // the load started or the script evaluation failed.
             if publishedLine == nil, stageLine == "stage=idle" { noteStage("measure") }
@@ -452,6 +457,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         fileprivate func measure(_ webView: WKWebView) async {
+            guard allowedDocumentLoad else { return }
             let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
             // The first fit has to run even if the scroll view still looks busy.
             // After that, stay read-only while the finger is down so fitScript cannot drop the pinch.
