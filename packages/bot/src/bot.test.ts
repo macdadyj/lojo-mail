@@ -26,6 +26,16 @@ function fetchFor(app: App): FetchLike {
   return (url, init) => Promise.resolve(app.app.request(url, init));
 }
 
+function fetchRecordingSearch(app: App, searches: Array<{ query?: string; mode?: string; context?: boolean }>): FetchLike {
+  const inner = fetchFor(app);
+  return (url, init) => {
+    if (String(url).includes("/v1/search") && typeof init.body === "string") {
+      searches.push(JSON.parse(init.body) as { query?: string; mode?: string; context?: boolean });
+    }
+    return inner(url, init);
+  };
+}
+
 function adminIo(lines: string[]): AdminIo {
   return { ask: () => Promise.resolve(TEST_PASSPHRASE), print: (line) => lines.push(line) };
 }
@@ -279,6 +289,68 @@ test("CLI arguments are typed by the operation's schema", () => {
   assert.deepEqual(opArgs(parseArgv(["--limit", "5", "--unreadOnly"]), inbox.schema), { limit: 5, unreadOnly: true });
   assert.deepEqual(opArgs(parseArgv(["--json", '{"limit":3}', "--triage", "true"]), inbox.schema), { limit: 3, triage: true });
   assert.throws(() => opArgs(parseArgv(["--nope", "1"]), inbox.schema), /Unknown argument --nope/);
+  const search = ops.find((item) => item.name === "search");
+  assert.ok(search);
+  assert.deepEqual(opArgs(parseArgv(["--query", "flagged", "--context", "false"]), search.schema), { query: "flagged", context: false });
+  assert.deepEqual(opArgs(parseArgv(["--query", "flagged", "--context", "true"]), search.schema), { query: "flagged", context: true });
+  assert.deepEqual(opArgs(parseArgv(["--json", '{"query":"flagged","context":false}']), search.schema), { query: "flagged", context: false });
+  assert.deepEqual(search.schema.parse(opArgs(parseArgv(["--query", "flagged"]), search.schema)), { query: "flagged" });
+});
+
+test("search context defaults on with body, and a caller can turn it off", async () => {
+  const app = await testApp({ unlocked: false });
+  const { message } = await app.ingest(fixture("personal.eml"));
+  const withBody = await setUp(app, "read,write,body", false);
+  const bodySearches: Array<{ query?: string; mode?: string; context?: boolean }> = [];
+  const bodyCtx = await botContext(withBody.santa.env, fetchRecordingSearch(app, bodySearches));
+
+  const omitted = (await runOp("search", { query: "CODEWORD-ZEBRA" }, bodyCtx)) as Array<{ id: string }>;
+  assert.equal(omitted.length, 1);
+  assert.equal(bodySearches.at(-1)?.context, true);
+
+  const explicitTrue = (await runOp("search", { query: "CODEWORD-ZEBRA", context: true }, bodyCtx)) as Array<{ id: string }>;
+  assert.equal(explicitTrue.length, 1);
+  assert.equal(bodySearches.at(-1)?.context, true);
+
+  const off = (await runOp("search", { query: "CODEWORD-ZEBRA", context: false }, bodyCtx)) as Array<{ id: string }>;
+  assert.equal(off.length, 0);
+  assert.equal(bodySearches.at(-1)?.context, false);
+
+  await runOp("flag", { messageId: message.id, flagged: true }, bodyCtx);
+  const flagged = (await runOp("search", { query: "flagged", context: false }, bodyCtx)) as Array<{ id: string }>;
+  assert.deepEqual(
+    flagged.map((item) => item.id),
+    [message.id],
+  );
+
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await botMcpServer(bodyCtx).connect(serverSide);
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(clientSide);
+  const tool = (await client.listTools()).tools.find((item) => item.name === "search");
+  assert.ok(tool?.inputSchema && typeof tool.inputSchema === "object" && "properties" in tool.inputSchema);
+  assert.ok((tool.inputSchema as { properties?: Record<string, unknown> }).properties?.context);
+  const mcpOff = (await client.callTool({ name: "search", arguments: { query: "CODEWORD-ZEBRA", context: false } })) as { content: Array<{ text: string }>; isError?: boolean };
+  assert.equal(mcpOff.isError, undefined);
+  assert.equal(bodySearches.at(-1)?.context, false);
+  assert.doesNotMatch(mcpOff.content[0]?.text ?? "", /CODEWORD-ZEBRA/);
+  await client.close();
+
+  const session = await app.login();
+  await app.call("/v1/bots/grok/scopes", { token: session, body: { scopes: ["read", "write"] } });
+  const plainSearches: Array<{ query?: string; mode?: string; context?: boolean }> = [];
+  const plainCtx = await botContext(withBody.santa.env, fetchRecordingSearch(app, plainSearches));
+  assert.equal(((await runOp("search", { query: "CODEWORD-ZEBRA" }, plainCtx)) as unknown[]).length, 0);
+  assert.equal(plainSearches.at(-1)?.context, false);
+  assert.equal(((await runOp("search", { query: "CODEWORD-ZEBRA", context: true }, plainCtx)) as unknown[]).length, 0);
+  assert.equal(plainSearches.at(-1)?.context, false);
+  assert.equal(((await runOp("search", { query: "CODEWORD-ZEBRA", context: false }, plainCtx)) as unknown[]).length, 0);
+  assert.equal(plainSearches.at(-1)?.context, false);
+  const plainFlagged = (await runOp("search", { query: "flagged", context: false }, plainCtx)) as Array<{ id: string }>;
+  assert.deepEqual(
+    plainFlagged.map((item) => item.id),
+    [message.id],
+  );
 });
 
 test("private files must be mode 600, and the API must be https outside localhost", () => {
