@@ -110,7 +110,7 @@ export type { MailErrorCode } from "./errors.ts";
 export { newId, sha256, utcDay, normalizeMessageId } from "./ids.ts";
 export { embedForStorage, embeddingInput, ingestRaw, messageIdFor, refreshThread, threadParticipants } from "./ingest.ts";
 export type { IngestDeps, IngestOptions, IngestResult } from "./ingest.ts";
-export { Mailbox } from "./mailbox.ts";
+export { Mailbox, SEARCH_CONTEXT_CONCURRENCY } from "./mailbox.ts";
 export type { AttachmentPayload, BodyEnvelopePayload, DraftInput, DraftPatch, MailboxDeps, ReviewedDraft, ViewOptions } from "./mailbox.ts";
 export { isBulk } from "./mime/bulk.ts";
 export { buildMimeEntity, buildRawMessage, cleanContentType, cleanEmail, cleanHeaderValue, encodeHeaderText, formatAddress, mimeParameter } from "./mime/compose.ts";

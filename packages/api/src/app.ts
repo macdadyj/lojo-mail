@@ -21,6 +21,8 @@ interface AppDeps {
   info: { mailbox: string; domain: string; llmProvider: string; embedProvider?: string; dailyTokenBudget: number; autoSendEnabled?: boolean };
   /** One entry per authenticated request, so each token's use can be traced. Never bodies or query strings. */
   accessLog?: (entry: AccessLogEntry) => void;
+  /** Fired when a request starts, so a timeout still leaves the method and route in the logs. */
+  accessLogStart?: (entry: AccessLogStart) => void;
 }
 
 export interface AccessLogEntry {
@@ -28,10 +30,44 @@ export interface AccessLogEntry {
   method: string;
   path: string;
   status: number;
+  requestId: string;
+}
+
+/** Method and route only. No query string, body, token, or principal. */
+export interface AccessLogStart {
+  method: string;
+  path: string;
+  requestId: string;
 }
 
 type Vars = { principal: Principal };
 type Env = { Variables: Vars };
+
+/** Start and end logs share this id. Kept off Hono Variables so bot routes keep their existing Env. */
+const requestIds = new WeakMap<Request, string>();
+
+function requestIdOf(c: Context<Env>): string {
+  const existing = requestIds.get(c.req.raw);
+  if (existing) return existing;
+  const requestId = platformRequestId(c) ?? crypto.randomUUID();
+  requestIds.set(c.req.raw, requestId);
+  return requestId;
+}
+
+/** Lambda's invocation id, then API Gateway's request id. Tests and the local server have neither. */
+function platformRequestId(c: Context<Env>): string | undefined {
+  const env = c.env as
+    | {
+        lambdaContext?: { awsRequestId?: string };
+        requestContext?: { requestId?: string };
+      }
+    | undefined;
+  const aws = env?.lambdaContext?.awsRequestId;
+  if (typeof aws === "string" && aws) return aws;
+  const gateway = env?.requestContext?.requestId;
+  if (typeof gateway === "string" && gateway) return gateway;
+  return undefined;
+}
 type Requirement = Scope | "human";
 
 const PUBLIC_PATHS = new Set(["/v1/health", "/v1/session/login"]);
@@ -218,6 +254,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // The gateway's CORS configuration adds the allow-* headers to this response; the browser needs a 2xx.
   app.options("*", (c) => c.body(null, 204));
 
+  app.use("*", async (c, next) => {
+    const requestId = requestIdOf(c);
+    deps.accessLogStart?.({ method: c.req.method, path: c.req.path, requestId });
+    await next();
+  });
+
   app.get("/v1/health", (c) => c.json({ ok: true, unlocked: mailbox.unlocked }));
 
   app.post("/v1/session/login", async (c) => {
@@ -256,7 +298,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (isBridge(principal)) return c.json({ error: "The Thunderbird bridge token cannot be used for MCP" }, 403);
     const mailbox = new HttpMailClient("http://lojo.internal", token, (url, init) => Promise.resolve(app.request(url, init)));
     const reply = mcpResponse(await handleMcpPost(await c.req.text(), c.req.raw.headers, { label: principal.label, scopes: principal.scopes.filter(isMcpScope), mailbox }));
-    deps.accessLog?.({ principal: principal.label, method: "POST", path: "/mcp", status: reply.status });
+    deps.accessLog?.({ principal: principal.label, method: "POST", path: "/mcp", status: reply.status, requestId: requestIdOf(c) });
     return reply;
   });
   app.on(["GET", "DELETE", "PUT", "PATCH"], "/mcp", () => mcpResponse(mcpMethodNotAllowed()));
@@ -285,7 +327,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (bodyBytes.byteLength > LAMBDA_SAFE_BODY_BYTES) {
       c.res = new Response(JSON.stringify({ error: "too large" }), { status: 413, headers: { "content-type": "application/json" } });
     }
-    deps.accessLog?.({ principal: principal.label, method: c.req.method, path: c.req.path, status: c.res.status });
+    deps.accessLog?.({
+      principal: principal.label,
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      requestId: requestIdOf(c),
+    });
     if (isBot(principal)) await auditBotRequest(mailbox, principal, c.req.method, c.req.path, c.res.status);
   });
 

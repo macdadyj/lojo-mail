@@ -52,6 +52,7 @@ import {
 import { MailError } from "./errors.ts";
 import { embedForStorage, embeddingInput, ingestRaw, refreshThread } from "./ingest.ts";
 import { newId, normalizeMessageId, sha256, utcDay } from "./ids.ts";
+import { mapPool } from "./pool.ts";
 import { buildMimeEntity, buildRawMessage, cleanEmail, cleanHeaderValue } from "./mime/compose.ts";
 import { appendMessageId } from "./mime/thread.ts";
 import { encryptMimeEntity, encryptText, type PgpSigningKey } from "./openpgp/mail.ts";
@@ -129,6 +130,15 @@ export interface MailboxDeps {
   pgpSigningKey?: PgpSigningKey;
   now?: () => Date;
 }
+
+/**
+ * Concurrent AI-context reads during keyword search. A sequential S3 GET plus
+ * KMS decrypt for each of up to 1,000 messages sits on the 30 s API limit.
+ * Twelve in flight keeps that scan to a few seconds. Each context is capped at
+ * 8,000 characters, so the extra buffers fit the 512 MB Lambda, and twelve
+ * Decrypt calls is far below the default KMS quota.
+ */
+export const SEARCH_CONTEXT_CONCURRENCY = 12;
 
 export interface ViewOptions {
   /** Include the server-readable AI-context text. Callers must hold the `body` scope. */
@@ -593,9 +603,17 @@ export class Mailbox {
     const messages = await this.deps.store.listMessages({ limit: 1000 });
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hits: StoredMessage[] = [];
-    for (const message of messages) {
+    // Locked search cannot open bodies, so matching reads the AI-context copy.
+    // Prefetch those copies with a bounded pool; matching still walks list order.
+    const prefetchContext = Boolean(opts.withContext) && !(opts.withBody && this.deps.privateJwk);
+    const prefetched = prefetchContext
+      ? await mapPool(messages, SEARCH_CONTEXT_CONCURRENCY, (message) => this.contextText(message))
+      : null;
+    for (let i = 0; i < messages.length; i++) {
+      const message = messages[i];
+      if (!message) continue;
       const opened = opts.withBody ? await this.openMessage(message) : null;
-      const context = opts.withContext && !opened ? await this.contextText(message) : null;
+      const context = opts.withContext && !opened ? (prefetched ? (prefetched[i] ?? null) : await this.contextText(message)) : null;
       const haystack = [
         message.subject,
         message.from.email,
@@ -609,7 +627,7 @@ export class Mailbox {
         .toLowerCase();
       if (terms.every((term) => haystack.includes(term))) hits.push(message);
     }
-    return Promise.all(hits.slice(0, 50).map((message) => this.present(message, opts)));
+    return mapPool(hits.slice(0, 50), SEARCH_CONTEXT_CONCURRENCY, (message) => this.present(message, opts));
   }
 
   private requireEmbedder(): Embedder {

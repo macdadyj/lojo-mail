@@ -129,6 +129,31 @@ test("settings publish the envelope key fingerprint, so the web app can check an
   assert.ok(!JSON.stringify(settings.json).includes(api.privateJwk.d), "never the private key");
 });
 
+test("each request logs method and route at start, with a request id that matches the end log", async () => {
+  const t = await testApp({ unlocked: false });
+  await t.ingest(fixture("personal.eml"));
+  const original = t.mailbox.search.bind(t.mailbox);
+  let startSeenDuringSearch = false;
+  t.mailbox.search = async (...args) => {
+    startSeenDuringSearch = t.accessLogStart.some((entry) => entry.method === "POST" && entry.path === "/v1/search");
+    return original(...args);
+  };
+  const query = "UNIQUE-QUERY-TOKEN-NOT-FOR-LOGS";
+  const res = await t.call("/v1/search", { token: "body-token", body: { query, context: true } });
+  assert.equal(res.status, 200);
+  assert.equal(startSeenDuringSearch, true, "start log is written before search runs");
+  const start = t.accessLogStart.find((entry) => entry.method === "POST" && entry.path === "/v1/search");
+  const end = t.accessLog.find((entry) => entry.method === "POST" && entry.path === "/v1/search");
+  assert.ok(start);
+  assert.ok(end);
+  assert.equal(start.requestId, end.requestId);
+  assert.deepEqual(Object.keys(start).sort(), ["method", "path", "requestId"]);
+  const logged = JSON.stringify({ start: t.accessLogStart, end: t.accessLog });
+  assert.equal(logged.includes(query), false);
+  assert.equal(logged.includes("CODEWORD-ZEBRA"), false);
+  assert.equal(logged.includes("body-token"), false);
+});
+
 test("a CORS preflight is answered without a token, so API Gateway's CORS headers can reach the browser", async () => {
   const t = await testApp();
   const res = await t.app.request("/v1/session/login", { method: "OPTIONS", headers: { origin: "https://app.example", "access-control-request-method": "POST" } });

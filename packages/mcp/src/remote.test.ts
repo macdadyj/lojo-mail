@@ -177,12 +177,16 @@ test("every request is access-logged under the token that made it, including too
   await rpc(api, "nope", "tools/list");
   await api.call("/v1/action-items", { token: "read-token" });
   await api.call("/v1/threads/thr_missing", { token: "body-token" });
-  assert.deepEqual(api.accessLog, [
-    { principal: "read", method: "GET", path: "/v1/inbox", status: 200 },
-    { principal: "read", method: "POST", path: "/mcp", status: 200 },
-    { principal: "read", method: "POST", path: "/mcp", status: 200 },
-    { principal: "read", method: "GET", path: "/v1/action-items", status: 403 },
-    { principal: "body", method: "GET", path: "/v1/threads/thr_missing", status: 404 },
-  ]);
+  assert.deepEqual(
+    api.accessLog.map(({ requestId: _requestId, ...entry }) => entry),
+    [
+      { principal: "read", method: "GET", path: "/v1/inbox", status: 200 },
+      { principal: "read", method: "POST", path: "/mcp", status: 200 },
+      { principal: "read", method: "POST", path: "/mcp", status: 200 },
+      { principal: "read", method: "GET", path: "/v1/action-items", status: 403 },
+      { principal: "body", method: "GET", path: "/v1/threads/thr_missing", status: 404 },
+    ],
+  );
+  assert.ok(api.accessLog.every((entry) => entry.requestId.length > 0));
   assert.ok(!JSON.stringify(api.accessLog).includes("read-token"), "the token itself is never logged");
 });
