@@ -64,6 +64,11 @@ function self(ctx: OpContext, email: string): boolean {
   return email.toLowerCase() === ctx.mailbox.toLowerCase();
 }
 
+/** Search reads AI-context text only with `body`. A caller may turn that off; they cannot turn it on without `body`. */
+function searchUsesContext(ctx: OpContext, requested: boolean | undefined): boolean {
+  return ctx.scopes.includes("body") && requested !== false;
+}
+
 function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject : `Re: ${subject}`;
 }
@@ -175,12 +180,13 @@ export const ops: Op[] = [
   }),
   op({
     name: "search",
-    description: "Search mail by keyword (subject, sender, snippet, labels, and AI-context text). Semantic mode needs embeddings on the server.",
+    description:
+      "Search mail by keyword (subject, sender, snippet, labels, and AI-context text). Optional context false skips AI-context text, so a label or metadata search does not decrypt mail. Context stays off without the body scope. Semantic mode needs embeddings on the server.",
     scopes: ["read"],
     annotations: READ_ONLY,
-    schema: z.object({ query: z.string().min(1), mode: z.enum(["keyword", "semantic"]).optional() }),
+    schema: z.object({ query: z.string().min(1), mode: z.enum(["keyword", "semantic"]).optional(), context: z.boolean().optional() }),
     run: async (args, ctx) =>
-      (await ctx.api.post<{ messages: unknown }>("/v1/search", { query: args.query, mode: args.mode ?? "keyword", context: ctx.scopes.includes("body") })).messages,
+      (await ctx.api.post<{ messages: unknown }>("/v1/search", { query: args.query, mode: args.mode ?? "keyword", context: searchUsesContext(ctx, args.context) })).messages,
   }),
   op({
     name: "digest",

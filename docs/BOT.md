@@ -144,7 +144,7 @@ Tools are advertised only when the credential holds their scopes. Every result i
 | Tool | Scope | |
 | --- | --- | --- |
 | `health`, `settings`, `audit_log` | read | `audit_log mine:true` shows only this bot's events |
-| `list_inbox`, `list_folder`, `search`, `list_labels`, `list_drafts`, `get_draft`, `list_rules`, `test_rules` | read | |
+| `list_inbox`, `list_folder`, `search`, `list_labels`, `list_drafts`, `get_draft`, `list_rules`, `test_rules` | read | `search` takes optional `context`. Omit it to keep today's default (AI-context text when the credential has `body`). `context: false` skips that text, so a label search such as `flagged` does not decrypt mail. A caller cannot turn context on without `body`. |
 | `read_message`, `read_thread` | read (+ body for text) | `read_thread` marks the thread read |
 | `digest` | read | see below |
 | `mark_read`, `flag`, `set_labels`, `move_message` (inbox/archive/spam), `restore_message` | write | |
@@ -166,6 +166,7 @@ lojo-bot ops                                   # what this credential may run (-
 lojo-bot list_inbox --limit 10 --unreadOnly
 lojo-bot read_message --messageId msg_…
 lojo-bot search --query "harbor notes"
+lojo-bot search --query flagged --context false   # metadata and labels only; skips AI-context decrypt
 lojo-bot draft_reply --messageId msg_… --text "Friday works. Jon"
 lojo-bot attach_file --draftId drf_… --path agenda.pdf          # under ~/lojo-bot-files
 lojo-bot move_message --messageId msg_… --folder archive
@@ -173,7 +174,7 @@ lojo-bot upsert_rule --json '{"rule":{"id":"news","name":"News","match":{"bulk":
 echo '{"messageId":"msg_…","text":"Thanks, see you then."}' | ssh lojo-bot@santa lojo-bot draft_reply --json -
 ```
 
-Arrays take commas (`--to a@x.example,b@y.example`), booleans take a bare flag, and `--json -` reads all arguments from stdin. Use that over ssh, where quoting is lost.
+Arrays take commas (`--to a@x.example,b@y.example`), booleans take a bare flag (`--unreadOnly` is true), and a boolean can also take a value (`--context false`). `--json -` reads all arguments from stdin. Use that over ssh, where quoting is lost.
 
 ## The new-mail digest
 
