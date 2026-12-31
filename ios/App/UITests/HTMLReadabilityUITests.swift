@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Opens every synthetic HTML fixture in light and dark and checks that it fits, zooms, and stays readable.
@@ -82,9 +83,28 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
         let pinchAt = Date().timeIntervalSince1970
-        pinch(web)
-        let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        var after = before
+        if isLargePhone {
+            // The large phone has dropped the first synthesized pinch. Retry inside the test and log each zoom.
+            for attempt in 1...3 {
+                pinch(web)
+                after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+                print("pinch try \(attempt) \(appearance) \(thread) zoom=\(after)")
+                if after > before + 0.05 { break }
+            }
+        } else {
+            pinch(web)
+            after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        }
         XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) pinchAt=\(String(format: "%.3f", pinchAt)) \(metricsLine(app, bodyId))")
+    }
+
+    /// LOJO_UI_DEVICE is exported by the phone script, but xcodebuild does not pass it into the test process.
+    /// The large-phone pass runs on the Pro Max simulator, so the device name is what actually identifies it.
+    private var isLargePhone: Bool {
+        if ProcessInfo.processInfo.environment["LOJO_UI_DEVICE"] == "large" { return true }
+        let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        return name.contains("Pro Max")
     }
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
