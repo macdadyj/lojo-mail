@@ -136,7 +136,14 @@ public enum HTMLBody {
 /// The document handed to the sandboxed web view. Scripts, frames, and remote styles are removed.
 /// Images stay: remote https pictures and `cid:` parts rewritten to data URLs.
 public enum HTMLDocument {
-    public static let ruleListIdentifier = "lojo.mail.html.block-remote"
+    /// Includes a fingerprint of the rule JSON so a lookup cannot reuse an older compiled list.
+    public static var ruleListIdentifier: String {
+        var hash: UInt64 = 5381
+        for byte in contentRuleList.utf8 {
+            hash = hash &* 33 &+ UInt64(byte)
+        }
+        return "lojo.mail.html.block-remote.\(String(hash, radix: 16))"
+    }
 
     /// Blocks remote scripts, style sheets, fonts, and media. Images are not in this list, so a
     /// newsletter photo can load. The CSP still refuses scripts and connections.
