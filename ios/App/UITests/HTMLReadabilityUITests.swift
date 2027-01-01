@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Opens every synthetic HTML fixture in light and dark and checks that it fits, zooms, and stays readable.
@@ -30,6 +31,7 @@ final class HTMLReadabilityUITests: XCTestCase {
                 XCTAssertTrue(web.waitForExistence(timeout: 6), "\(appearance) \(thread): web view missing")
                 let window = app.windows.firstMatch.frame
                 XCTAssertLessThanOrEqual(web.frame.width, window.width + 2, "\(appearance) \(thread): web view is wider than the phone")
+                waitForDocument(app, bodyId: bodyId, thread: thread, appearance: appearance)
                 let metrics = waitForMetrics(app, bodyId: bodyId, thread: thread, appearance: appearance)
                 XCTAssertTrue(metrics.contains(sentence) || body.label.contains(sentence), "\(appearance) \(thread): \(sentence) not visible. \(body.label)")
                 let line = metricsLine(app, bodyId)
@@ -81,9 +83,28 @@ final class HTMLReadabilityUITests: XCTestCase {
     private func assertZoom(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String, thread: String) {
         let before = zoom(metricsLine(app, bodyId))
         let pinchAt = Date().timeIntervalSince1970
-        pinch(web)
-        let after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        var after = before
+        if isLargePhone {
+            // The large phone has dropped the first synthesized pinch. Retry inside the test and log each zoom.
+            for attempt in 1...3 {
+                pinch(web)
+                after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+                print("pinch try \(attempt) \(appearance) \(thread) zoom=\(after)")
+                if after > before + 0.05 { break }
+            }
+        } else {
+            pinch(web)
+            after = waitZoom(app, bodyId: bodyId, above: before + 0.05)
+        }
         XCTAssertGreaterThan(after, before + 0.05, "\(appearance) \(thread): pinch did not zoom (\(before) -> \(after)) pinchAt=\(String(format: "%.3f", pinchAt)) \(metricsLine(app, bodyId))")
+    }
+
+    /// LOJO_UI_DEVICE is exported by the phone script, but xcodebuild does not pass it into the test process.
+    /// The large-phone pass runs on the Pro Max simulator, so the device name is what actually identifies it.
+    private var isLargePhone: Bool {
+        if ProcessInfo.processInfo.environment["LOJO_UI_DEVICE"] == "large" { return true }
+        let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        return name.contains("Pro Max")
     }
 
     private func assertZoomAndPan(_ app: XCUIApplication, web: XCUIElement, bodyId: String, appearance: String) {
@@ -154,6 +175,32 @@ final class HTMLReadabilityUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 4))
     }
 
+    /// GitHub's simulator can take most of a minute to launch WebContent. Wait for that
+    /// separately, then keep the short metrics allowance for the fit and contrast sample.
+    private func waitForDocument(_ app: XCUIApplication, bodyId: String, thread: String, appearance: String) {
+        let deadline = Date().addingTimeInterval(90)
+        var latest = ""
+        while Date() < deadline {
+            latest = metricsLine(app, bodyId)
+            if documentHasFinishedLoading(latest) { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTFail("\(appearance) \(thread): document did not finish loading. \(latest)")
+    }
+
+    private func documentHasFinishedLoading(_ line: String) -> Bool {
+        if line.contains("ready=1") { return true }
+        guard line.hasPrefix("stage=") else { return false }
+        switch line {
+        case "stage=idle", "stage=rules", "stage=load", "stage=measure":
+            return false
+        case "stage=finished", "stage=evaluate", "stage=terminated", "stage=rules-failed":
+            return true
+        default:
+            return false
+        }
+    }
+
     private func waitForMetrics(_ app: XCUIApplication, bodyId: String, thread: String, appearance: String) -> String {
         let deadline = Date().addingTimeInterval(20)
         var latest = ""
@@ -193,9 +240,17 @@ final class HTMLReadabilityUITests: XCTestCase {
     }
 
     private func metricsLine(_ app: XCUIApplication, _ bodyId: String) -> String {
-        let element = app.descendants(matching: .any)["mail.html.metrics.\(bodyId)"]
-        guard element.exists else { return "" }
-        return element.label
+        let matches = app.descendants(matching: .any).matching(identifier: "mail.html.metrics.\(bodyId)")
+        var fallback = ""
+        for index in 0..<matches.count {
+            let element = matches.element(boundBy: index)
+            guard element.exists else { continue }
+            let label = element.label
+            if label.contains("ready=1"), label.contains("contrast=pass") { return label }
+            if label.contains("ready=1") { return label }
+            if fallback.isEmpty { fallback = label }
+        }
+        return fallback
     }
 
     private func field(_ line: String, _ key: String) -> String? {

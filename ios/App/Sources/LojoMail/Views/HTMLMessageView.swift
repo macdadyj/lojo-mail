@@ -139,8 +139,8 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         host.metrics.isAccessibilityElement = context.coordinator.uiTest
         host.metrics.accessibilityIdentifier = "mail.html.metrics.\(identifier)"
         context.coordinator.attachMetrics(host.metrics)
-        if context.coordinator.uiTest, (host.metrics.accessibilityLabel ?? "").isEmpty {
-            host.metrics.accessibilityLabel = "ready=0 loading=1"
+        if context.coordinator.uiTest, context.coordinator.publishedLine == nil {
+            host.metrics.accessibilityLabel = context.coordinator.stageLine
         }
         view.overrideUserInterfaceStyle = interfaceStyle
         view.scrollView.pinchGestureRecognizer?.isEnabled = true
@@ -169,7 +169,11 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             // SwiftUI can recreate the host after the first fit. The new metrics
             // label starts empty, and returning here used to leave it at ready=0.
             if context.coordinator.publishedLine == nil, !view.isLoading {
-                context.coordinator.scheduleMeasure(view)
+                if context.coordinator.allowedDocumentLoad {
+                    context.coordinator.scheduleMeasure(view)
+                } else if context.coordinator.rulesReady {
+                    context.coordinator.retryCancelledLoad(view)
+                }
             }
             return
         }
@@ -178,20 +182,27 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         context.coordinator.lastFitAt = 0
         context.coordinator.refits = 0
         context.coordinator.allowedDocumentLoad = false
+        context.coordinator.loadRetries = 0
+        context.coordinator.rulesReady = false
+        context.coordinator.terminationReloads = 0
         let document = HTMLDocument.document(wrapping: html, appearance: scheme, inlineImages: inlineImages)
+        context.coordinator.pendingDocument = document
+        context.coordinator.noteStage("rules")
         let coordinator = context.coordinator
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: HTMLDocument.ruleListIdentifier,
-            encodedContentRuleList: HTMLDocument.contentRuleList
-        ) { list, _ in
-            Task { @MainActor in
-                guard coordinator.loadedKey == key else { return }
-                if let list {
-                    view.configuration.userContentController.removeAllContentRuleLists()
-                    view.configuration.userContentController.add(list)
-                }
-                view.loadHTMLString(document, baseURL: nil)
+        // Load only after the blocking rules are on this web view. A lookup uses
+        // an identifier fingerprinted from the current rule JSON.
+        HTMLRuleList.prepare { list in
+            guard coordinator.loadedKey == key else { return }
+            guard let list else {
+                coordinator.noteStage("rules-failed")
+                coordinator.onFailure()
+                return
             }
+            view.configuration.userContentController.removeAllContentRuleLists()
+            view.configuration.userContentController.add(list)
+            coordinator.rulesReady = true
+            coordinator.noteStage("load")
+            view.loadHTMLString(document, baseURL: nil)
         }
     }
 
@@ -212,6 +223,12 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         var plainText = ""
         var loadedKey: String?
         var allowedDocumentLoad = false
+        var pendingDocument: String?
+        var loadRetries = 0
+        var rulesReady = false
+        var terminationReloads = 0
+        var stageLine = "stage=idle"
+        private var measureGeneration = 0
         var measuredWidth: CGFloat = 0
         var refits = 0
         var uiTest = false
@@ -245,11 +262,21 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             metricsLabel = label
             if let publishedLine {
                 label.accessibilityLabel = publishedLine
+            } else if uiTest {
+                label.accessibilityLabel = stageLine
             }
         }
 
+        func noteStage(_ stage: String) {
+            stageLine = "stage=\(stage)"
+            guard uiTest, publishedLine == nil, let metricsLabel else { return }
+            metricsLabel.accessibilityLabel = stageLine
+        }
+
         func stopObserving() {
+            measureGeneration += 1
             measureTask?.cancel()
+            measureTask = nil
             measuring = false
             measureQueued = false
             guard observing, let webView else { return }
@@ -268,13 +295,25 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
 
         func scheduleMeasure(_ webView: WKWebView) {
             measureQueued = true
-            // A fit changes content size, and that KVO used to cancel the measure
-            // before it published. The metrics label then stayed at ready=0.
-            guard !measuring else { return }
-            measureTask?.cancel()
+            // Layout can change before WebKit has launched the content process.
+            // Evaluating then times out after 5 seconds and leaves stage=evaluate,
+            // even though the document has not finished loading. didFinish starts
+            // the measure once the process is ready.
+            guard allowedDocumentLoad else { return }
+            // Keep the earlier stage. Overwriting it with measure hides whether
+            // the load started or the script evaluation failed.
+            if publishedLine == nil, stageLine == "stage=idle" { noteStage("measure") }
+            // Content size changes can arrive faster than the 80 ms delay.
+            // Cancelling the pending task on each change means the measure never starts.
+            guard !measuring, measureTask == nil else { return }
+            measureGeneration += 1
+            let generation = measureGeneration
             measureTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    if measureGeneration == generation { measureTask = nil }
+                    return
+                }
                 // Fitting or resizing while the reader is pinching cancels the zoom.
                 // Wait until the touch ends, then measure. The wait is capped so a
                 // stuck flag cannot leave the metrics label empty.
@@ -282,6 +321,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                     let started = pinchWaitStarted ?? Date()
                     pinchWaitStarted = started
                     if Date().timeIntervalSince(started) < 4 {
+                        if measureGeneration == generation { measureTask = nil }
                         scheduleMeasure(webView)
                         return
                     }
@@ -291,6 +331,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
                 measureQueued = false
                 defer { measuring = false }
                 await measure(webView)
+                if measureGeneration == generation { measureTask = nil }
                 if measureQueued {
                     scheduleMeasure(webView)
                 }
@@ -359,7 +400,10 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             )
             switch decision {
             case .loadDocument:
-                allowedDocumentLoad = true
+                // loadHTMLString navigates to about:blank with the message HTML.
+                // WebKit can deliver that policy check twice. Marking the document
+                // loaded here made the second check cancel the load, and the
+                // cancelled error was ignored, so the body stayed blank.
                 decisionHandler(.allow)
             case .reader(let url, let allowDirectOpen):
                 onLink(url, allowDirectOpen)
@@ -370,25 +414,56 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            allowedDocumentLoad = true
+            noteStage("finished")
             scheduleMeasure(webView)
         }
 
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            allowedDocumentLoad = false
+            publishedLine = nil
+            noteStage("terminated")
+            guard rulesReady, terminationReloads < 1, let pendingDocument else {
+                onFailure()
+                return
+            }
+            terminationReloads += 1
+            noteStage("load")
+            webView.loadHTMLString(pendingDocument, baseURL: nil)
+        }
+
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            guard !Self.cancelled(error) else { return }
+            if Self.cancelled(error) {
+                retryCancelledLoad(webView)
+                return
+            }
             onFailure()
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            guard !Self.cancelled(error) else { return }
+            if Self.cancelled(error) {
+                retryCancelledLoad(webView)
+                return
+            }
             onFailure()
         }
 
+        /// A cancelled first load leaves the card blank. Retry only after the blocking rules are installed.
+        fileprivate func retryCancelledLoad(_ webView: WKWebView) {
+            guard rulesReady, !allowedDocumentLoad, loadRetries < 1, let pendingDocument else { return }
+            loadRetries += 1
+            noteStage("load")
+            webView.loadHTMLString(pendingDocument, baseURL: nil)
+        }
+
         fileprivate func measure(_ webView: WKWebView) async {
+            guard allowedDocumentLoad else { return }
             let zoomed = abs(webView.scrollView.zoomScale - 1) >= 0.05
             // The first fit has to run even if the scroll view still looks busy.
             // After that, stay read-only while the finger is down so fitScript cannot drop the pinch.
             if lastFitAt > 0, zoomed || Self.readerInteracting(webView) {
                 let sample = await Self.evaluate(HTMLDocument.metricsScript, in: webView)
+                if sample == nil { noteStage("evaluate") }
                 let json = Self.object(sample) ?? lastJSON
                 // A wide message can zoom before the first height lands. Keep the pinch, but
                 // do not leave the web view at the 44pt placeholder once the document has a height.
@@ -400,6 +475,7 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             }
             let value = await Self.evaluate(HTMLDocument.fitScript, in: webView)
             guard value != nil else {
+                noteStage("evaluate")
                 scheduleMeasure(webView)
                 return
             }
@@ -552,6 +628,54 @@ private struct HTMLWebRepresentable: UIViewRepresentable {
             if let double = value as? Double { return CGFloat(double) }
             if let int = value as? Int { return CGFloat(int) }
             return nil
+        }
+    }
+}
+
+/// Compiles the mail content rule list once. Later messages look the compiled list up.
+@MainActor
+private enum HTMLRuleList {
+    private static var cached: WKContentRuleList?
+    private static var waiting: [(WKContentRuleList?) -> Void] = []
+    private static var loading = false
+
+    static func prepare(_ completion: @escaping (WKContentRuleList?) -> Void) {
+        if let cached {
+            completion(cached)
+            return
+        }
+        waiting.append(completion)
+        guard !loading else { return }
+        loading = true
+        guard let store = WKContentRuleListStore.default() else {
+            finish(nil)
+            return
+        }
+        store.lookUpContentRuleList(forIdentifier: HTMLDocument.ruleListIdentifier) { list, _ in
+            Task { @MainActor in
+                if let list {
+                    finish(list)
+                    return
+                }
+                store.compileContentRuleList(
+                    forIdentifier: HTMLDocument.ruleListIdentifier,
+                    encodedContentRuleList: HTMLDocument.contentRuleList
+                ) { compiled, _ in
+                    Task { @MainActor in
+                        finish(compiled)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func finish(_ list: WKContentRuleList?) {
+        cached = list
+        loading = false
+        let callbacks = waiting
+        waiting = []
+        for callback in callbacks {
+            callback(list)
         }
     }
 }
