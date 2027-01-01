@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
+import type { SearchTimingLog } from "@lojo/core";
 import { memoryWorld, reviewOf, type WorldOptions } from "@lojo/core/testing";
-import { createApp, type AccessLogEntry, type AccessLogStart } from "./app.ts";
+import { createApp, requestIdFromRequest, type AccessLogEntry, type AccessLogStart } from "./app.ts";
 import { BRIDGE_LABEL, bridgeScopes, TokenBook } from "./auth.ts";
 import { auditActorFromRequest } from "./bots.ts";
 import { LoginThrottle, Sessions, hashPassphrase } from "./session.ts";
@@ -11,7 +12,16 @@ let cachedHash: string | null = null;
 
 /** The API over an in-memory mailbox, with read/write/send/body tokens and human sign-in. */
 export async function testApp(opts: WorldOptions & { dev?: boolean; now?: () => Date; bridgeTrash?: boolean; bridgeSend?: boolean } = {}) {
-  const world = await memoryWorld({ ...opts, deps: { auditActor: auditActorFromRequest, ...opts.deps } });
+  const searchLog: SearchTimingLog[] = [];
+  const world = await memoryWorld({
+    ...opts,
+    deps: {
+      auditActor: auditActorFromRequest,
+      requestId: requestIdFromRequest,
+      searchLog: (entry) => searchLog.push(entry),
+      ...opts.deps,
+    },
+  });
   cachedHash ??= hashPassphrase(TEST_PASSPHRASE);
   const tokens = new TokenBook(!(opts.dev ?? false));
   tokens.add("read-token", { label: "read", scopes: ["read"] });
@@ -70,5 +80,5 @@ export async function testApp(opts: WorldOptions & { dev?: boolean; now?: () => 
   /** The body the web app posts to `/approval` for the draft as it is stored now. */
   const review = (draftId: string) => reviewOf(world.mailbox, draftId);
 
-  return { ...world, app, tokens, sessions, call, login, review, accessLog, accessLogStart };
+  return { ...world, app, tokens, sessions, call, login, review, accessLog, accessLogStart, searchLog };
 }

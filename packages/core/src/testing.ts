@@ -34,7 +34,18 @@ export interface WorldOptions {
   embedder?: Embedder | null;
   config?: Partial<LojoConfig>;
   now?: () => Date;
-  deps?: Pick<MailboxDeps, "ownPgpPublicKey" | "pgpSigningKey" | "clientSendLimits" | "agentTrashPerDay" | "auditActor" | "testSendLimits" | "assistantContactLimits">;
+  deps?: Pick<
+    MailboxDeps,
+    | "ownPgpPublicKey"
+    | "pgpSigningKey"
+    | "clientSendLimits"
+    | "agentTrashPerDay"
+    | "auditActor"
+    | "requestId"
+    | "searchLog"
+    | "testSendLimits"
+    | "assistantContactLimits"
+  >;
   /** Wires `autoSender` into the rules runtime, as LOJO_AUTO_SEND=on does in the processor. */
   autoSend?: boolean;
   /** Seal bot copies at ingest and for sent copies, as the processor and the API do. */

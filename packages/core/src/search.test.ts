@@ -131,8 +131,9 @@ test("keyword search still scans at most 1,000 messages, newest first", async ()
 });
 
 test("AI-context reads during search stay within SEARCH_CONTEXT_CONCURRENCY", async () => {
+  assert.equal(SEARCH_CONTEXT_CONCURRENCY, 24);
   const w = await memoryWorld({ unlocked: false, llm: null });
-  for (let i = 0; i < 36; i++) {
+  for (let i = 0; i < 48; i++) {
     await w.ingest(
       rawMail(i, {
         body: `${"Padding sentence so the token sits past the snippet window. ".repeat(6)}\nCONCURTOKEN-${String(i).padStart(2, "0")}`,
@@ -159,4 +160,70 @@ test("AI-context reads during search stay within SEARCH_CONTEXT_CONCURRENCY", as
   assert.equal(hits.length, 1);
   assert.ok(max > 1, `expected concurrent reads, saw max ${max}`);
   assert.ok(max <= SEARCH_CONTEXT_CONCURRENCY, `concurrency ${max} exceeded ${SEARCH_CONTEXT_CONCURRENCY}`);
+});
+
+test("search reuses AI context fetched during the scan when presenting hits", async () => {
+  const w = await memoryWorld({ unlocked: false, llm: null });
+  for (let i = 0; i < 12; i++) {
+    await w.ingest(
+      rawMail(i, {
+        subject: i < 5 ? `Lease packet ${i}` : `Note ${i}`,
+        body: `${"Padding sentence so the token sits past the snippet window. ".repeat(6)}\nREUSETOKEN-${String(i).padStart(2, "0")}`,
+      }),
+    );
+  }
+
+  const gets = new Map<string, number>();
+  const innerGet = w.blobs.get.bind(w.blobs);
+  w.blobs.get = async (key: string) => {
+    if (key.startsWith("ai-context/")) gets.set(key, (gets.get(key) ?? 0) + 1);
+    return innerGet(key);
+  };
+
+  const hits = await w.mailbox.search("lease", "keyword", { withContext: true });
+  assert.equal(hits.length, 5);
+  for (const hit of hits) {
+    assert.match(hit.contextText ?? "", /REUSETOKEN-/);
+  }
+  assert.ok(gets.size >= hits.length, "scan should read context for messages that have it");
+  for (const [key, count] of gets) {
+    assert.equal(count, 1, `${key} was read ${count} times`);
+  }
+});
+
+test("search timing logs omit the query and message text", async () => {
+  const logs: Array<Record<string, unknown>> = [];
+  const query = "UNIQUE-QUERY-TOKEN-NOT-FOR-LOGS";
+  const w = await memoryWorld({
+    unlocked: false,
+    llm: null,
+    deps: {
+      requestId: () => "req-search-timing",
+      searchLog: (entry) => logs.push({ ...entry }),
+    },
+  });
+  await w.ingest(
+    rawMail(1, {
+      subject: "Lease packet",
+      body: `${"Padding sentence so the token sits past the snippet window. ".repeat(6)}\nCODEWORD-ZEBRA`,
+    }),
+  );
+  const hits = await w.mailbox.search(query, "keyword", { withContext: true });
+  assert.equal(hits.length, 0);
+  assert.equal(logs.length, 1);
+  const entry = logs[0] ?? {};
+  assert.equal(entry.requestId, "req-search-timing");
+  assert.deepEqual(Object.keys(entry).sort(), [
+    "contextAvgMs",
+    "contextReads",
+    "contextTotalMs",
+    "listMs",
+    "matchMs",
+    "presentMs",
+    "requestId",
+  ]);
+  const logged = JSON.stringify(logs);
+  assert.equal(logged.includes(query), false);
+  assert.equal(logged.includes("CODEWORD-ZEBRA"), false);
+  assert.equal(logged.includes("Lease packet"), false);
 });

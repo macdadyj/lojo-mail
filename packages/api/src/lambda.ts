@@ -17,7 +17,7 @@ import {
 import { documentClient, dynamoLike, KmsKeyWrapper, S3BlobStore, tableNamesFromEnv, ttlCache } from "@lojo/pipeline/aws";
 import { getConnInfo, handle } from "hono/aws-lambda";
 import styleGuide from "../../../config/style-guide.md";
-import { createApp } from "./app.ts";
+import { createApp, requestIdFromRequest } from "./app.ts";
 import { TokenBook, addBridgeToken, agentTokensOrNone, bridgeOptionsFromEnv, parseScopes } from "./auth.ts";
 import { auditActorFromRequest } from "./bots.ts";
 import { LoginThrottle, Sessions } from "./session.ts";
@@ -109,6 +109,8 @@ async function buildApp() {
     assistantContactLimits: assistantContactLimitsFromEnv(process.env),
     botCopies: true,
     auditActor: auditActorFromRequest,
+    requestId: requestIdFromRequest,
+    searchLog: (entry) => console.log(JSON.stringify({ event: "search_timing", ...entry })),
     styleGuide: process.env.LOJO_STYLE_GUIDE ?? styleGuide,
     ...(ownPgpPublicKey ? { ownPgpPublicKey } : {}),
     ...(signingKey ? { pgpSigningKey: { armoredKey: signingKey, ...(signingPassphrase ? { passphrase: signingPassphrase } : {}) } } : {}),

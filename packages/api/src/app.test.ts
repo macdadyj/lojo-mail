@@ -154,6 +154,29 @@ test("each request logs method and route at start, with a request id that matche
   assert.equal(logged.includes("body-token"), false);
 });
 
+test("search timing logs share the request id and omit the query", async () => {
+  const t = await testApp({ unlocked: false });
+  await t.ingest(fixture("personal.eml"));
+  const query = "UNIQUE-QUERY-TOKEN-NOT-FOR-LOGS";
+  const res = await t.call("/v1/search", { token: "body-token", body: { query, context: true } });
+  assert.equal(res.status, 200);
+  const start = t.accessLogStart.find((entry) => entry.method === "POST" && entry.path === "/v1/search");
+  const timing = t.searchLog.find((entry) => entry.requestId === start?.requestId);
+  assert.ok(start);
+  assert.ok(timing);
+  assert.equal(timing.requestId, start.requestId);
+  assert.equal(typeof timing.listMs, "number");
+  assert.equal(typeof timing.contextReads, "number");
+  assert.equal(typeof timing.contextTotalMs, "number");
+  assert.equal(typeof timing.contextAvgMs, "number");
+  assert.equal(typeof timing.matchMs, "number");
+  assert.equal(typeof timing.presentMs, "number");
+  const logged = JSON.stringify(t.searchLog);
+  assert.equal(logged.includes(query), false);
+  assert.equal(logged.includes("CODEWORD-ZEBRA"), false);
+  assert.equal(logged.includes("body-token"), false);
+});
+
 test("a CORS preflight is answered without a token, so API Gateway's CORS headers can reach the browser", async () => {
   const t = await testApp();
   const res = await t.app.request("/v1/session/login", { method: "OPTIONS", headers: { origin: "https://app.example", "access-control-request-method": "POST" } });

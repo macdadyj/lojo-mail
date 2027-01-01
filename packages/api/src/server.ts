@@ -20,7 +20,7 @@ import {
   type EcPrivateJwk,
   type EcPublicJwk,
 } from "@lojo/core";
-import { createApp } from "./app.ts";
+import { createApp, requestIdFromRequest } from "./app.ts";
 import { tokenBookFromEnv } from "./auth.ts";
 import { auditActorFromRequest } from "./bots.ts";
 import { seedDemo } from "./seed.ts";
@@ -76,6 +76,8 @@ const mailbox = new Mailbox({
   styleGuide,
   botCopies: true,
   auditActor: auditActorFromRequest,
+  requestId: requestIdFromRequest,
+  searchLog: (entry) => console.log(JSON.stringify({ event: "search_timing", ...entry })),
   assistantContactLimits: assistantContactLimitsFromEnv(process.env),
 });
 const app = createApp({

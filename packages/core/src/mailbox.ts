@@ -124,6 +124,10 @@ export interface MailboxDeps {
   assistantContactLimits?: AssistantContactLimits;
   /** Who the current API request is (`bot:<name>`, `human`, ...). Stamped on every audit event this mailbox writes. */
   auditActor?: () => string | undefined;
+  /** Current API request id, so search timing logs can be joined to the access log. */
+  requestId?: () => string | undefined;
+  /** Per-search timing. Never includes the query, message text, or other PII. */
+  searchLog?: (entry: SearchTimingLog) => void;
   styleGuide: string;
   /** Jon's own OpenPGP public key, so his sent copy of encrypted mail is readable to him elsewhere. */
   ownPgpPublicKey?: string;
@@ -134,11 +138,27 @@ export interface MailboxDeps {
 /**
  * Concurrent AI-context reads during keyword search. A sequential S3 GET plus
  * KMS decrypt for each of up to 1,000 messages sits on the 30 s API limit.
- * Twelve in flight keeps that scan to a few seconds. Each context is capped at
- * 8,000 characters, so the extra buffers fit the 512 MB Lambda, and twelve
- * Decrypt calls is far below the default KMS quota.
+ * Twenty-four in flight keeps that scan inside the timeout. Each context is
+ * capped at 8,000 characters, so the extra buffers fit the 512 MB Lambda, and
+ * twenty-four Decrypt calls is far below the default KMS quota.
  */
-export const SEARCH_CONTEXT_CONCURRENCY = 12;
+export const SEARCH_CONTEXT_CONCURRENCY = 24;
+
+/** Wall-clock breakdown of one keyword search. Safe to log: ids and durations only. */
+export interface SearchTimingLog {
+  requestId: string;
+  listMs: number;
+  contextReads: number;
+  contextTotalMs: number;
+  contextAvgMs: number;
+  matchMs: number;
+  presentMs: number;
+}
+
+interface SearchContextStats {
+  reads: number;
+  totalMs: number;
+}
 
 export interface ViewOptions {
   /** Include the server-readable AI-context text. Callers must hold the `body` scope. */
@@ -520,9 +540,13 @@ export class Mailbox {
     return opened.text;
   }
 
-  async present(message: StoredMessage, opts: ViewOptions = {}): Promise<MessageView> {
+  async present(
+    message: StoredMessage,
+    opts: ViewOptions = {},
+    reused?: { contextText: string | null },
+  ): Promise<MessageView> {
     const opened = opts.withBody ? await this.openMessage(message) : null;
-    const context = opts.withContext ? await this.contextText(message) : null;
+    const context = opts.withContext ? (reused ? reused.contextText : await this.contextText(message)) : null;
     return viewOf(message, opened, context);
   }
 
@@ -600,20 +624,35 @@ export class Mailbox {
 
   async search(query: string, mode: "keyword" | "semantic" = "keyword", opts: ViewOptions = {}): Promise<MessageView[]> {
     if (mode === "semantic") return this.semanticSearch(query, opts);
+    const listStarted = performance.now();
     const messages = await this.deps.store.listMessages({ limit: 1000 });
+    const listMs = Math.round(performance.now() - listStarted);
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hits: StoredMessage[] = [];
+    const contextStats: SearchContextStats = { reads: 0, totalMs: 0 };
+    const contextById = new Map<string, string | null>();
     // Locked search cannot open bodies, so matching reads the AI-context copy.
     // Prefetch those copies with a bounded pool; matching still walks list order.
     const prefetchContext = Boolean(opts.withContext) && !(opts.withBody && this.deps.privateJwk);
-    const prefetched = prefetchContext
-      ? await mapPool(messages, SEARCH_CONTEXT_CONCURRENCY, (message) => this.contextText(message))
-      : null;
-    for (let i = 0; i < messages.length; i++) {
-      const message = messages[i];
-      if (!message) continue;
+    if (prefetchContext) {
+      await mapPool(messages, SEARCH_CONTEXT_CONCURRENCY, async (message) => {
+        const text = await this.readSearchContext(message, contextStats);
+        contextById.set(message.id, text);
+        return text;
+      });
+    }
+    const matchStarted = performance.now();
+    for (const message of messages) {
       const opened = opts.withBody ? await this.openMessage(message) : null;
-      const context = opts.withContext && !opened ? (prefetched ? (prefetched[i] ?? null) : await this.contextText(message)) : null;
+      let context: string | null = null;
+      if (opts.withContext && !opened) {
+        if (contextById.has(message.id)) {
+          context = contextById.get(message.id) ?? null;
+        } else {
+          context = await this.readSearchContext(message, contextStats);
+          contextById.set(message.id, context);
+        }
+      }
       const haystack = [
         message.subject,
         message.from.email,
@@ -627,7 +666,39 @@ export class Mailbox {
         .toLowerCase();
       if (terms.every((term) => haystack.includes(term))) hits.push(message);
     }
-    return mapPool(hits.slice(0, 50), SEARCH_CONTEXT_CONCURRENCY, (message) => this.present(message, opts));
+    const matchMs = Math.round(performance.now() - matchStarted);
+    const presentStarted = performance.now();
+    const views = await mapPool(hits.slice(0, 50), SEARCH_CONTEXT_CONCURRENCY, (message) =>
+      this.present(
+        message,
+        opts,
+        contextById.has(message.id) ? { contextText: contextById.get(message.id) ?? null } : undefined,
+      ),
+    );
+    const presentMs = Math.round(performance.now() - presentStarted);
+    this.deps.searchLog?.({
+      requestId: this.deps.requestId?.() ?? "",
+      listMs,
+      contextReads: contextStats.reads,
+      contextTotalMs: Math.round(contextStats.totalMs),
+      contextAvgMs: contextStats.reads === 0 ? 0 : Math.round(contextStats.totalMs / contextStats.reads),
+      matchMs,
+      presentMs,
+    });
+    return views;
+  }
+
+  /** One AI-context read during search, timed for the request log. */
+  private async readSearchContext(message: StoredMessage, stats: SearchContextStats): Promise<string | null> {
+    const started = performance.now();
+    try {
+      return await this.contextText(message);
+    } finally {
+      if (message.aiContextKey) {
+        stats.reads += 1;
+        stats.totalMs += performance.now() - started;
+      }
+    }
   }
 
   private requireEmbedder(): Embedder {

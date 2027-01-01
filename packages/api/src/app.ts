@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { FOLDERS, isAutomationMode, keyFingerprint, MailError, ruleFingerprints, type Actor, type BodyEnvelopePayload, type Folder, type Mailbox, type PgpMode, type ReviewedDraft, type TrashActor, type ViewOptions } from "@lojo/core";
 import { HttpMailClient } from "@lojo/mcp/http";
 import { handleMcpPost, mcpMethodNotAllowed, type McpHttpReply } from "@lojo/mcp/remote";
@@ -45,6 +46,12 @@ type Env = { Variables: Vars };
 
 /** Start and end logs share this id. Kept off Hono Variables so bot routes keep their existing Env. */
 const requestIds = new WeakMap<Request, string>();
+const requestIdAls = new AsyncLocalStorage<string>();
+
+/** Request id for the in-flight API call, when search runs inside a handler. */
+export function requestIdFromRequest(): string | undefined {
+  return requestIdAls.getStore();
+}
 
 function requestIdOf(c: Context<Env>): string {
   const existing = requestIds.get(c.req.raw);
@@ -257,7 +264,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.use("*", async (c, next) => {
     const requestId = requestIdOf(c);
     deps.accessLogStart?.({ method: c.req.method, path: c.req.path, requestId });
-    await next();
+    await requestIdAls.run(requestId, next);
   });
 
   app.get("/v1/health", (c) => c.json({ ok: true, unlocked: mailbox.unlocked }));
